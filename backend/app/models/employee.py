@@ -28,7 +28,11 @@ class Employee(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     job_title: Mapped[str] = mapped_column(nullable=False)
     hire_date: Mapped[date] = mapped_column(Date, nullable=False)
     status: Mapped[EmployeeStatus] = mapped_column(
-        Enum(EmployeeStatus, name="employee_status"),
+        Enum(
+            EmployeeStatus,
+            name="employee_status",
+            values_callable=lambda enum_cls: [e.value for e in enum_cls],
+        ),
         nullable=False,
         default=EmployeeStatus.ACTIVE,
     )

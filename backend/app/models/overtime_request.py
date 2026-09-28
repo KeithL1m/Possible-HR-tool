@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime
 from enum import StrEnum
 
-from sqlalchemy import Date, Enum, Float, ForeignKey, Uuid
+from sqlalchemy import Date, DateTime, Enum, Float, ForeignKey, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -25,11 +25,15 @@ class OvertimeRequest(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     expected_hours: Mapped[float] = mapped_column(Float, nullable=False)
     reason: Mapped[str] = mapped_column(nullable=False)
     status: Mapped[OvertimeRequestStatus] = mapped_column(
-        Enum(OvertimeRequestStatus, name="overtime_request_status"),
+        Enum(
+            OvertimeRequestStatus,
+            name="overtime_request_status",
+            values_callable=lambda enum_cls: [e.value for e in enum_cls],
+        ),
         nullable=False,
         default=OvertimeRequestStatus.PENDING,
     )
     decided_by: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("users.id"), nullable=True
     )
-    decided_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

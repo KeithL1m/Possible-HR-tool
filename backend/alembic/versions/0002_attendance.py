@@ -39,10 +39,12 @@ def upgrade() -> None:
             sa.ForeignKey("employees.id"),
             nullable=False,
         ),
-        sa.Column("clock_in", sa.DateTime(), nullable=False),
-        sa.Column("clock_out", sa.DateTime(), nullable=True),
+        sa.Column("clock_in", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("clock_out", sa.DateTime(timezone=True), nullable=True),
         sa.Column("needs_review", sa.Boolean(), nullable=False, server_default=sa.false()),
-        sa.Column("created_at", sa.DateTime(), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
     )
     op.create_index("ix_time_entries_org_id", "time_entries", ["org_id"])
     op.create_index("ix_time_entries_employee_id", "time_entries", ["employee_id"])

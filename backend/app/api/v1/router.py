@@ -6,6 +6,7 @@ from app.api.v1.endpoints import (
     departments,
     employees,
     health,
+    leave,
     organizations,
     overtime,
 )
@@ -18,3 +19,4 @@ api_router.include_router(departments.router, prefix="/departments", tags=["depa
 api_router.include_router(employees.router, prefix="/employees", tags=["employees"])
 api_router.include_router(attendance.router, prefix="/attendance", tags=["attendance"])
 api_router.include_router(overtime.router, prefix="/overtime-requests", tags=["overtime"])
+api_router.include_router(leave.router, prefix="/leave-requests", tags=["leave"])

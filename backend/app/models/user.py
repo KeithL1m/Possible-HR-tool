@@ -19,7 +19,14 @@ class User(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
 
     email: Mapped[str] = mapped_column(nullable=False, index=True)
     hashed_password: Mapped[str] = mapped_column(nullable=False)
+    # values_callable: SQLAlchemy's Enum defaults to storing the member's .name
+    # ("ADMIN"); our Postgres enum type was created with lowercase .value labels
+    # ("admin"), matching what the JWT/JSON API already exposes everywhere else.
     role: Mapped[UserRole] = mapped_column(
-        Enum(UserRole, name="user_role"), nullable=False, default=UserRole.EMPLOYEE
+        Enum(
+            UserRole, name="user_role", values_callable=lambda enum_cls: [e.value for e in enum_cls]
+        ),
+        nullable=False,
+        default=UserRole.EMPLOYEE,
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

@@ -45,8 +45,10 @@ def upgrade() -> None:
         sa.Column(
             "decided_by", postgresql.UUID(as_uuid=True), sa.ForeignKey("users.id"), nullable=True
         ),
-        sa.Column("decided_at", sa.DateTime(), nullable=True),
-        sa.Column("created_at", sa.DateTime(), server_default=sa.func.now(), nullable=False),
+        sa.Column("decided_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
     )
     op.create_index("ix_overtime_requests_org_id", "overtime_requests", ["org_id"])
     op.create_index("ix_overtime_requests_employee_id", "overtime_requests", ["employee_id"])
