@@ -1,0 +1,20 @@
+from fastapi import APIRouter
+
+from app.api.v1.endpoints import (
+    attendance,
+    auth,
+    departments,
+    employees,
+    health,
+    organizations,
+    overtime,
+)
+
+api_router = APIRouter()
+api_router.include_router(health.router, tags=["health"])
+api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
+api_router.include_router(organizations.router, prefix="/organizations", tags=["organizations"])
+api_router.include_router(departments.router, prefix="/departments", tags=["departments"])
+api_router.include_router(employees.router, prefix="/employees", tags=["employees"])
+api_router.include_router(attendance.router, prefix="/attendance", tags=["attendance"])
+api_router.include_router(overtime.router, prefix="/overtime-requests", tags=["overtime"])

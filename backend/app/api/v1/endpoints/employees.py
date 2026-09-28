@@ -1,0 +1,58 @@
+import uuid
+
+from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.core.deps import get_current_org_id, get_current_user, require_role
+from app.models.user import User, UserRole
+from app.schemas.employee import EmployeeCreate, EmployeeRead, EmployeeUpdate
+from app.services import employee_service
+
+router = APIRouter()
+
+write_roles = require_role(UserRole.ADMIN, UserRole.MANAGER)
+
+
+@router.get("", response_model=list[EmployeeRead])
+async def list_employees(
+    org_id: uuid.UUID = Depends(get_current_org_id),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> list[EmployeeRead]:
+    return await employee_service.list_employees(db, org_id=org_id)
+
+
+@router.get("/{employee_id}", response_model=EmployeeRead)
+async def get_employee(
+    employee_id: uuid.UUID,
+    org_id: uuid.UUID = Depends(get_current_org_id),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> EmployeeRead:
+    return await employee_service.get_employee(db, org_id=org_id, employee_id=employee_id)
+
+
+@router.post("", response_model=EmployeeRead, status_code=201)
+async def create_employee(
+    data: EmployeeCreate,
+    org_id: uuid.UUID = Depends(get_current_org_id),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(write_roles),
+) -> EmployeeRead:
+    return await employee_service.create_employee(
+        db, org_id=org_id, actor_user_id=current_user.id, data=data
+    )
+
+
+@router.patch("/{employee_id}", response_model=EmployeeRead)
+async def update_employee(
+    employee_id: uuid.UUID,
+    data: EmployeeUpdate,
+    org_id: uuid.UUID = Depends(get_current_org_id),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(write_roles),
+) -> EmployeeRead:
+    return await employee_service.update_employee(
+        db, org_id=org_id, actor_user_id=current_user.id, employee_id=employee_id, data=data
+    )
