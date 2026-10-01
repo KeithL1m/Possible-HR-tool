@@ -36,3 +36,13 @@ class Employee(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
         nullable=False,
         default=EmployeeStatus.ACTIVE,
     )
+
+    # Personal info — deliberately kept off EmployeeRead; only exposed via the
+    # dedicated /personal-info endpoint, which the frontend gates behind a
+    # password re-check before fetching.
+    personal_email: Mapped[str | None] = mapped_column(nullable=True)
+    phone_number: Mapped[str | None] = mapped_column(nullable=True)
+    address: Mapped[str | None] = mapped_column(nullable=True)
+    date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
+    emergency_contact_name: Mapped[str | None] = mapped_column(nullable=True)
+    emergency_contact_phone: Mapped[str | None] = mapped_column(nullable=True)

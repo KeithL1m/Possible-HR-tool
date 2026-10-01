@@ -67,6 +67,16 @@ async def authenticate_user(
     return _issue_token_pair(user)
 
 
+async def verify_password_for_user(db: AsyncSession, *, user_id: uuid.UUID, password: str) -> None:
+    """Re-checks the current user's own password — used for step-up confirmation
+    before revealing sensitive data (e.g. an employee's personal info), not for
+    login. Raises 401 on mismatch, same as a failed login would."""
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+    if user is None or not verify_password(password, user.hashed_password):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password")
+
+
 async def refresh_access_token(db: AsyncSession, refresh_token: str) -> TokenResponse:
     invalid = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired refresh token"

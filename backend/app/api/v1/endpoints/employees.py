@@ -6,7 +6,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.deps import get_current_org_id, get_current_user, require_role
 from app.models.user import User, UserRole
-from app.schemas.employee import EmployeeCreate, EmployeeRead, EmployeeUpdate
+from app.schemas.employee import (
+    EmployeeCreate,
+    EmployeePersonalInfoRead,
+    EmployeePersonalInfoUpdate,
+    EmployeeRead,
+    EmployeeUpdate,
+)
 from app.services import employee_service
 
 router = APIRouter()
@@ -54,5 +60,30 @@ async def update_employee(
     current_user: User = Depends(write_roles),
 ) -> EmployeeRead:
     return await employee_service.update_employee(
+        db, org_id=org_id, actor_user_id=current_user.id, employee_id=employee_id, data=data
+    )
+
+
+@router.get("/{employee_id}/personal-info", response_model=EmployeePersonalInfoRead)
+async def get_employee_personal_info(
+    employee_id: uuid.UUID,
+    org_id: uuid.UUID = Depends(get_current_org_id),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(write_roles),
+) -> EmployeePersonalInfoRead:
+    return await employee_service.get_personal_info(
+        db, org_id=org_id, actor_user_id=current_user.id, employee_id=employee_id
+    )
+
+
+@router.patch("/{employee_id}/personal-info", response_model=EmployeePersonalInfoRead)
+async def update_employee_personal_info(
+    employee_id: uuid.UUID,
+    data: EmployeePersonalInfoUpdate,
+    org_id: uuid.UUID = Depends(get_current_org_id),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(write_roles),
+) -> EmployeePersonalInfoRead:
+    return await employee_service.update_personal_info(
         db, org_id=org_id, actor_user_id=current_user.id, employee_id=employee_id, data=data
     )

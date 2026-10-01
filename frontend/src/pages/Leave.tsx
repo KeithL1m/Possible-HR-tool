@@ -1,0 +1,207 @@
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { listEmployees } from '../api/employees'
+import {
+  approveLeaveRequest,
+  listLeaveRequests,
+  listMyLeaveRequests,
+  rejectLeaveRequest,
+} from '../api/leaveRequests'
+import { PageHeader } from '../components/PageHeader'
+import { RequestLeaveModal } from '../components/RequestLeaveModal'
+import { useAuth } from '../context/useAuth'
+import { formatDate } from '../lib/formatDate'
+
+function titleCase(value: string): string {
+  return value[0].toUpperCase() + value.slice(1)
+}
+
+export default function Leave() {
+  const { role } = useAuth()
+  const canManage = role === 'admin' || role === 'manager'
+  const queryClient = useQueryClient()
+  const [showRequestModal, setShowRequestModal] = useState(false)
+
+  const myRequestsQuery = useQuery({ queryKey: ['leave-requests', 'me'], queryFn: listMyLeaveRequests })
+  const teamRequestsQuery = useQuery({
+    queryKey: ['leave-requests', 'org'],
+    queryFn: () => listLeaveRequests(),
+    enabled: canManage,
+  })
+  const employeesQuery = useQuery({ queryKey: ['employees'], queryFn: listEmployees, enabled: canManage })
+
+  const myRequests = myRequestsQuery.data ?? []
+  const teamRequests = teamRequestsQuery.data ?? []
+  const employeeById = new Map((employeesQuery.data ?? []).map((e) => [e.id, e]))
+
+  const pendingCount = myRequests.filter((r) => r.status === 'pending').length
+  const approvedCount = myRequests.filter((r) => r.status === 'approved').length
+  const rejectedCount = myRequests.filter((r) => r.status === 'rejected').length
+
+  const decisionMutation = useMutation({
+    mutationFn: ({ id, decision }: { id: string; decision: 'approve' | 'reject' }) =>
+      decision === 'approve' ? approveLeaveRequest(id) : rejectLeaveRequest(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['leave-requests'] }),
+  })
+
+  return (
+    <>
+      <PageHeader title="Leave">
+        <button type="button" className="btn-primary" onClick={() => setShowRequestModal(true)}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          Request Leave
+        </button>
+      </PageHeader>
+
+      <main style={{ flexGrow: 1, overflow: 'auto', padding: 32, display: 'flex', flexDirection: 'column', gap: 20, boxSizing: 'border-box' }}>
+        <div style={{ display: 'flex', gap: 20 }}>
+          <div style={{ flex: 1, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--text-secondary)' }}>Pending</div>
+            <div style={{ fontFamily: 'var(--font-heading)', fontSize: 32, fontWeight: 700, color: 'var(--warn-text)' }}>{pendingCount}</div>
+            <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Awaiting a decision</div>
+          </div>
+          <div style={{ flex: 1, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--text-secondary)' }}>Approved</div>
+            <div style={{ fontFamily: 'var(--font-heading)', fontSize: 32, fontWeight: 700 }}>{approvedCount}</div>
+            <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>All time</div>
+          </div>
+          <div style={{ flex: 1, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--text-secondary)' }}>Rejected</div>
+            <div style={{ fontFamily: 'var(--font-heading)', fontSize: 32, fontWeight: 700 }}>{rejectedCount}</div>
+            <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>All time</div>
+          </div>
+        </div>
+
+        <div style={{ border: '1px dashed var(--border)', borderRadius: 12, padding: '16px 20px', display: 'flex', alignItems: 'center', gap: 12, color: 'var(--text-secondary)', fontSize: 13 }}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-secondary)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 16v-4M12 8h.01" />
+          </svg>
+          <span>Leave balances aren't tracked yet — approving a request is a judgment call based on your team's policy, not an automatic deduction.</span>
+        </div>
+
+        <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, overflow: 'hidden' }}>
+          <div style={{ padding: '16px 16px 0' }}>
+            <h2 style={{ fontSize: 15, padding: '0 4px 12px' }}>My Requests</h2>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Type</th>
+                <th>Start Date</th>
+                <th>End Date</th>
+                <th>Reason</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {myRequests.map((req) => (
+                <tr key={req.id}>
+                  <td style={{ fontWeight: 600 }}>{titleCase(req.leave_type)}</td>
+                  <td style={{ color: 'var(--text-secondary)' }}>{formatDate(req.start_date)}</td>
+                  <td style={{ color: 'var(--text-secondary)' }}>{formatDate(req.end_date)}</td>
+                  <td style={{ color: 'var(--text-secondary)' }}>{req.reason}</td>
+                  <td>
+                    <span className={`badge ${req.status === 'pending' ? 'warn' : req.status === 'approved' ? 'success' : 'neutral'}`}>
+                      {titleCase(req.status)}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+              {myRequests.length === 0 && !myRequestsQuery.isLoading && (
+                <tr>
+                  <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
+                    No leave requests yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {canManage && (
+          <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, overflow: 'hidden', flexGrow: 1 }}>
+            <div style={{ padding: '16px 16px 0' }}>
+              <h2 style={{ fontSize: 15, padding: '0 4px 12px' }}>Team Requests</h2>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  <th>Type</th>
+                  <th>Dates</th>
+                  <th>Reason</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {teamRequests.map((req) => {
+                  const employee = employeeById.get(req.employee_id)
+                  return (
+                    <tr key={req.id}>
+                      <td style={{ fontWeight: 600 }}>{employee ? `${employee.first_name} ${employee.last_name}` : req.employee_id}</td>
+                      <td style={{ color: 'var(--text-secondary)' }}>{titleCase(req.leave_type)}</td>
+                      <td style={{ color: 'var(--text-secondary)' }}>
+                        {formatDate(req.start_date)} – {formatDate(req.end_date)}
+                      </td>
+                      <td style={{ color: 'var(--text-secondary)' }}>{req.reason}</td>
+                      <td>
+                        <span className={`badge ${req.status === 'pending' ? 'warn' : req.status === 'approved' ? 'success' : 'neutral'}`}>
+                          {titleCase(req.status)}
+                        </span>
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        {req.status === 'pending' && (
+                          <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                            <button
+                              type="button"
+                              className="icon-btn-sm"
+                              style={{ background: 'var(--accent)', color: '#fff' }}
+                              disabled={decisionMutation.isPending}
+                              onClick={() => decisionMutation.mutate({ id: req.id, decision: 'approve' })}
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn-sm"
+                              style={{ background: 'var(--surface)', color: 'var(--text-secondary)', borderColor: 'var(--border)' }}
+                              disabled={decisionMutation.isPending}
+                              onClick={() => decisionMutation.mutate({ id: req.id, decision: 'reject' })}
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+                {teamRequests.length === 0 && !teamRequestsQuery.isLoading && (
+                  <tr>
+                    <td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
+                      No team requests yet.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </main>
+
+      {showRequestModal && (
+        <RequestLeaveModal
+          onClose={() => setShowRequestModal(false)}
+          onCreated={() => {
+            queryClient.invalidateQueries({ queryKey: ['leave-requests'] })
+            setShowRequestModal(false)
+          }}
+        />
+      )}
+    </>
+  )
+}

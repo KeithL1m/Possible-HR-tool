@@ -16,5 +16,12 @@ class Settings(BaseSettings):
 
     bootstrap_setup_token: str
 
+    # comma-separated origins the frontend is served from, e.g. "http://localhost:5173"
+    cors_origins: str = "http://localhost:5173"
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
 
 settings = Settings()

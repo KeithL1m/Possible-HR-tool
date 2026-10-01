@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
@@ -19,3 +20,4 @@ class DepartmentRead(BaseModel):
     id: uuid.UUID
     name: str
     manager_employee_id: uuid.UUID | None
+    created_at: datetime

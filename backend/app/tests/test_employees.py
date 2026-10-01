@@ -124,3 +124,91 @@ async def test_employee_role_can_list_employees(client):
 async def test_unauthenticated_request_is_rejected(client):
     resp = await client.get("/api/v1/employees")
     assert resp.status_code in (401, 403)
+
+
+async def test_admin_can_view_and_update_personal_info(client):
+    tokens = await bootstrap_org(client)
+    headers = _auth_header(tokens["access_token"])
+
+    create_resp = await client.post(
+        "/api/v1/employees",
+        headers=headers,
+        json={
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "job_title": "Engineer",
+            "hire_date": "2024-01-15",
+        },
+    )
+    employee_id = create_resp.json()["id"]
+
+    get_resp = await client.get(f"/api/v1/employees/{employee_id}/personal-info", headers=headers)
+    assert get_resp.status_code == 200, get_resp.text
+    assert get_resp.json()["personal_email"] is None
+
+    update_resp = await client.patch(
+        f"/api/v1/employees/{employee_id}/personal-info",
+        headers=headers,
+        json={"personal_email": "jane.personal@example.com", "phone_number": "555-0100"},
+    )
+    assert update_resp.status_code == 200, update_resp.text
+    assert update_resp.json()["personal_email"] == "jane.personal@example.com"
+    assert update_resp.json()["phone_number"] == "555-0100"
+
+
+async def test_viewing_personal_info_is_audit_logged(client):
+    tokens = await bootstrap_org(client)
+    headers = _auth_header(tokens["access_token"])
+
+    create_resp = await client.post(
+        "/api/v1/employees",
+        headers=headers,
+        json={
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "job_title": "Engineer",
+            "hire_date": "2024-01-15",
+        },
+    )
+    employee_id = create_resp.json()["id"]
+
+    await client.get(f"/api/v1/employees/{employee_id}/personal-info", headers=headers)
+
+    logs_resp = await client.get(
+        f"/api/v1/audit-logs?entity_type=employee&entity_id={employee_id}", headers=headers
+    )
+    actions = {entry["action"] for entry in logs_resp.json()}
+    assert "employee.personal_info.viewed" in actions
+
+
+async def test_employee_role_cannot_view_personal_info(client):
+    tokens = await bootstrap_org(client)
+    admin_headers = _auth_header(tokens["access_token"])
+
+    create_resp = await client.post(
+        "/api/v1/employees",
+        headers=admin_headers,
+        json={
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "job_title": "Engineer",
+            "hire_date": "2024-01-15",
+        },
+    )
+    employee_id = create_resp.json()["id"]
+
+    await _create_employee_role_user("worker@acme-corp.com", "worker-password-123")
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "org_slug": "acme",
+            "email": "worker@acme-corp.com",
+            "password": "worker-password-123",
+        },
+    )
+    worker_headers = _auth_header(login_resp.json()["access_token"])
+
+    resp = await client.get(
+        f"/api/v1/employees/{employee_id}/personal-info", headers=worker_headers
+    )
+    assert resp.status_code == 403

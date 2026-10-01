@@ -1,0 +1,19 @@
+:root {
+  --bg: #F7F6F3;
+  --surface: #FFFFFF;
+  --border: #E4E1DA;
+  --text-primary: #211F1C;
+  --text-secondary: #6E6A62;
+  --accent: #2F6F5E;
+  --accent-dark: #255A4C;
+  --accent-soft: #E3EFEB;
+  --success-bg: #E6F4EA;
+  --success-text: #1E7A34;
+  --neutral-bg: #F1EFEA;
+  --neutral-text: #6E6A62;
+  --warn-bg: #FDF1DE;
+  --warn-text: #9A5B14;
+
+  --font-heading: 'Manrope', system-ui, sans-serif;
+  --font-body: 'Source Sans 3', system-ui, sans-serif;
+}

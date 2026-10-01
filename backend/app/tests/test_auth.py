@@ -55,3 +55,28 @@ async def test_refresh_rejects_access_token_used_as_refresh_token(client):
     tokens = await bootstrap_org(client)
     resp = await client.post("/api/v1/auth/refresh", json={"refresh_token": tokens["access_token"]})
     assert resp.status_code == 401
+
+
+async def test_verify_password_accepts_correct_password(client):
+    tokens = await bootstrap_org(client)
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    resp = await client.post(
+        "/api/v1/auth/verify-password",
+        headers=headers,
+        json={"password": "correct-horse-battery-staple"},
+    )
+    assert resp.status_code == 204
+
+
+async def test_verify_password_rejects_wrong_password(client):
+    tokens = await bootstrap_org(client)
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    resp = await client.post(
+        "/api/v1/auth/verify-password", headers=headers, json={"password": "wrong"}
+    )
+    assert resp.status_code == 401
+
+
+async def test_verify_password_requires_authentication(client):
+    resp = await client.post("/api/v1/auth/verify-password", json={"password": "anything"})
+    assert resp.status_code in (401, 403)

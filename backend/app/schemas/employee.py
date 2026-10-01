@@ -32,4 +32,25 @@ class EmployeeRead(BaseModel):
     job_title: str
     hire_date: date
     department_id: uuid.UUID | None
+    user_id: uuid.UUID | None
     status: EmployeeStatus
+
+
+class EmployeePersonalInfoUpdate(BaseModel):
+    personal_email: str | None = None
+    phone_number: str | None = None
+    address: str | None = None
+    date_of_birth: date | None = None
+    emergency_contact_name: str | None = None
+    emergency_contact_phone: str | None = None
+
+
+class EmployeePersonalInfoRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    personal_email: str | None
+    phone_number: str | None
+    address: str | None
+    date_of_birth: date | None
+    emergency_contact_name: str | None
+    emergency_contact_phone: str | None

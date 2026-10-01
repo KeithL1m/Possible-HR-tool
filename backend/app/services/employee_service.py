@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.employee import Employee
-from app.schemas.employee import EmployeeCreate, EmployeeUpdate
+from app.schemas.employee import EmployeeCreate, EmployeePersonalInfoUpdate, EmployeeUpdate
 from app.services import audit_service
 
 
@@ -75,6 +75,62 @@ async def update_employee(
         org_id=org_id,
         actor_user_id=actor_user_id,
         action="employee.updated",
+        entity_type="employee",
+        entity_id=employee.id,
+        before=before,
+        after=data.model_dump(mode="json", exclude_unset=True),
+    )
+    await db.commit()
+    await db.refresh(employee)
+    return employee
+
+
+async def get_personal_info(
+    db: AsyncSession, *, org_id: uuid.UUID, actor_user_id: uuid.UUID, employee_id: uuid.UUID
+) -> Employee:
+    employee = await _get_or_404(db, org_id=org_id, employee_id=employee_id)
+
+    # Logged on every view, not just edits — personal info is sensitive enough
+    # that accountability for *looking* at it matters, not only for changing it.
+    await audit_service.record(
+        db,
+        org_id=org_id,
+        actor_user_id=actor_user_id,
+        action="employee.personal_info.viewed",
+        entity_type="employee",
+        entity_id=employee.id,
+    )
+    await db.commit()
+    return employee
+
+
+async def update_personal_info(
+    db: AsyncSession,
+    *,
+    org_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    employee_id: uuid.UUID,
+    data: EmployeePersonalInfoUpdate,
+) -> Employee:
+    employee = await _get_or_404(db, org_id=org_id, employee_id=employee_id)
+    before = {
+        "personal_email": employee.personal_email,
+        "phone_number": employee.phone_number,
+        "address": employee.address,
+        "date_of_birth": employee.date_of_birth.isoformat() if employee.date_of_birth else None,
+        "emergency_contact_name": employee.emergency_contact_name,
+        "emergency_contact_phone": employee.emergency_contact_phone,
+    }
+
+    updates = data.model_dump(exclude_unset=True)
+    for field, value in updates.items():
+        setattr(employee, field, value)
+
+    await audit_service.record(
+        db,
+        org_id=org_id,
+        actor_user_id=actor_user_id,
+        action="employee.personal_info.updated",
         entity_type="employee",
         entity_id=employee.id,
         before=before,
