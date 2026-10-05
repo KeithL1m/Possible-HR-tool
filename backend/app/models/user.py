@@ -1,6 +1,7 @@
+from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import Boolean, Enum, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Enum, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -30,3 +31,20 @@ class User(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
         default=UserRole.EMPLOYEE,
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # True for accounts created via admin invite (temporary password); the
+    # bootstrap admin chooses their own password, so it starts False for them.
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    # Password reset: token is stored hashed (sha256, not argon2 — it's
+    # already a high-entropy random string, so slow hashing is unnecessary
+    # overhead), single-use, short expiry. Cleared after a successful reset.
+    reset_token_hash: Mapped[str | None] = mapped_column(nullable=True)
+    reset_token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Email verification: soft gate — an unverified account can still log in
+    # and use the app; this just tracks whether the address was confirmed.
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    email_verification_token_hash: Mapped[str | None] = mapped_column(nullable=True)
+    email_verification_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )

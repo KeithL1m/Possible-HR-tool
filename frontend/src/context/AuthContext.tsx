@@ -1,5 +1,10 @@
 import { useState, type ReactNode } from 'react'
-import { login as loginRequest } from '../api/auth'
+import {
+  changePassword as changePasswordRequest,
+  login as loginRequest,
+  resetPassword as resetPasswordRequest,
+  verifyEmail as verifyEmailRequest,
+} from '../api/auth'
 import { clearTokens, getAccessToken, setTokens } from '../api/tokenStorage'
 import { AuthContext } from './authContextInstance'
 
@@ -7,6 +12,8 @@ interface JwtClaims {
   sub: string
   org_id: string
   role: string
+  must_change_password: boolean
+  email_verified: boolean
 }
 
 // Decodes the JWT payload client-side purely to read claims for UI purposes
@@ -41,6 +48,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.location.href = '/login'
   }
 
+  async function changePassword(currentPassword: string, newPassword: string) {
+    const tokens = await changePasswordRequest(currentPassword, newPassword)
+    setTokens(tokens.access_token, tokens.refresh_token)
+    setClaims(decodeJwt(tokens.access_token))
+  }
+
+  async function verifyEmail(token: string) {
+    const tokens = await verifyEmailRequest(token)
+    setTokens(tokens.access_token, tokens.refresh_token)
+    setClaims(decodeJwt(tokens.access_token))
+  }
+
+  async function resetPassword(token: string, newPassword: string) {
+    const tokens = await resetPasswordRequest(token, newPassword)
+    setTokens(tokens.access_token, tokens.refresh_token)
+    setClaims(decodeJwt(tokens.access_token))
+  }
+
   return (
     <AuthContext.Provider
       value={{
@@ -48,8 +73,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         userId: claims?.sub ?? null,
         orgId: claims?.org_id ?? null,
         role: claims?.role ?? null,
+        mustChangePassword: claims?.must_change_password ?? false,
+        emailVerified: claims?.email_verified ?? false,
         login,
         logout,
+        changePassword,
+        verifyEmail,
+        resetPassword,
       }}
     >
       {children}

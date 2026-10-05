@@ -1,10 +1,12 @@
 import { useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
 import { listAuditLogs } from '../api/auditLogs'
 import { listDepartments } from '../api/departments'
 import { getEmployee } from '../api/employees'
+import { listUsers, updateUser } from '../api/users'
 import { EditEmployeeModal } from '../components/EditEmployeeModal'
+import { InviteUserModal } from '../components/InviteUserModal'
 import { PageHeader } from '../components/PageHeader'
 import { PersonalInfoPanel } from '../components/PersonalInfoPanel'
 import { useAuth } from '../context/useAuth'
@@ -28,8 +30,10 @@ export default function EmployeeDetail() {
   const { employeeId } = useParams<{ employeeId: string }>()
   const { role } = useAuth()
   const canManage = role === 'admin' || role === 'manager'
+  const isAdmin = role === 'admin' // creating logins is admin_only on the backend, stricter than canManage
   const queryClient = useQueryClient()
   const [showEditModal, setShowEditModal] = useState(false)
+  const [showInviteModal, setShowInviteModal] = useState(false)
   const [tab, setTab] = useState<Tab>('overview')
 
   const employeeQuery = useQuery({
@@ -52,6 +56,18 @@ export default function EmployeeDetail() {
     queryKey: ['employee', department?.manager_employee_id],
     queryFn: () => getEmployee(department!.manager_employee_id as string),
     enabled: Boolean(department?.manager_employee_id),
+  })
+
+  const usersQuery = useQuery({
+    queryKey: ['users'],
+    queryFn: listUsers,
+    enabled: isAdmin && Boolean(employee?.user_id),
+  })
+  const linkedUser = usersQuery.data?.find((u) => u.id === employee?.user_id)
+
+  const toggleActiveMutation = useMutation({
+    mutationFn: () => updateUser(linkedUser!.id, { is_active: !linkedUser!.is_active }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['users'] }),
   })
 
   if (employeeQuery.isLoading || !employee) {
@@ -186,7 +202,40 @@ export default function EmployeeDetail() {
                 <Field label="Department" value={department?.name ?? '—'} />
                 <Field label="Hire Date" value={formatDate(employee.hire_date)} />
                 <Field label="Manager" value={managerQuery.data ? `${managerQuery.data.first_name} ${managerQuery.data.last_name}` : '—'} />
-                <Field label="Login Account" value={employee.user_id ? 'Linked' : 'Not linked'} />
+                <div>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.03em', marginBottom: 4 }}>
+                    Login Account
+                  </div>
+                  {employee.user_id ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span className={`badge ${linkedUser?.is_active === false ? 'neutral' : 'success'}`}>
+                        {linkedUser?.is_active === false ? 'Deactivated' : 'Active'}
+                      </span>
+                      {isAdmin && linkedUser && (
+                        <button
+                          type="button"
+                          className="ghost-btn"
+                          style={{ padding: '2px 10px', fontSize: 12 }}
+                          disabled={toggleActiveMutation.isPending}
+                          onClick={() => toggleActiveMutation.mutate()}
+                        >
+                          {linkedUser.is_active ? 'Deactivate' : 'Reactivate'}
+                        </button>
+                      )}
+                    </div>
+                  ) : isAdmin ? (
+                    <button
+                      type="button"
+                      className="ghost-btn"
+                      style={{ padding: '4px 10px', fontSize: 13 }}
+                      onClick={() => setShowInviteModal(true)}
+                    >
+                      Invite to Log In
+                    </button>
+                  ) : (
+                    <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--text-secondary)' }}>Not linked</div>
+                  )}
+                </div>
                 <Field label="Status" value={employee.status === 'active' ? 'Active' : 'Terminated'} />
               </div>
             </div>
@@ -240,6 +289,16 @@ export default function EmployeeDetail() {
             queryClient.invalidateQueries({ queryKey: ['employee', employeeId] })
             queryClient.invalidateQueries({ queryKey: ['employees'] })
             setShowEditModal(false)
+          }}
+        />
+      )}
+
+      {showInviteModal && (
+        <InviteUserModal
+          employeeId={employee.id}
+          onClose={() => setShowInviteModal(false)}
+          onCreated={() => {
+            queryClient.invalidateQueries({ queryKey: ['employee', employeeId] })
           }}
         />
       )}

@@ -128,3 +128,39 @@ async def test_employee_role_cannot_view_others_entries(client):
 
     resp = await client.get(f"/api/v1/attendance/employees/{employee_id}", headers=worker_headers)
     assert resp.status_code == 403
+
+
+async def test_active_entries_lists_only_currently_clocked_in(client):
+    tokens = await bootstrap_org(client)
+    headers = _auth_header(tokens["access_token"])
+    await _create_employee_for_admin(client, headers)
+
+    not_clocked_in_yet = await client.get("/api/v1/attendance/active", headers=headers)
+    assert not_clocked_in_yet.status_code == 200
+    assert not_clocked_in_yet.json() == []
+
+    await client.post("/api/v1/attendance/clock-in", headers=headers)
+    while_clocked_in = await client.get("/api/v1/attendance/active", headers=headers)
+    assert len(while_clocked_in.json()) == 1
+    assert while_clocked_in.json()[0]["clock_out"] is None
+
+    await client.post("/api/v1/attendance/clock-out", headers=headers)
+    after_clock_out = await client.get("/api/v1/attendance/active", headers=headers)
+    assert after_clock_out.json() == []
+
+
+async def test_employee_role_cannot_view_active_entries(client):
+    await bootstrap_org(client)
+    await _create_employee_role_user("worker@acme-corp.com", "worker-password-123")
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "org_slug": "acme",
+            "email": "worker@acme-corp.com",
+            "password": "worker-password-123",
+        },
+    )
+    worker_headers = _auth_header(login_resp.json()["access_token"])
+
+    resp = await client.get("/api/v1/attendance/active", headers=worker_headers)
+    assert resp.status_code == 403

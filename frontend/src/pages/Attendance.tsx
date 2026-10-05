@@ -19,6 +19,7 @@ import { useAuth } from '../context/useAuth'
 import { useNow } from '../hooks/useNow'
 import { formatDate } from '../lib/formatDate'
 import { formatDurationBetween, formatDurationHours, formatEntryDate, formatTime, formatWeekday } from '../lib/formatTime'
+import { addDays, mondayOf, todayDateString } from '../lib/weekUtils'
 
 export default function Attendance() {
   const { role } = useAuth()
@@ -31,11 +32,19 @@ export default function Attendance() {
   // that should be recomputed on every render — hence useState's lazy
   // initializer (runs once) rather than reading Date.now() during render.
   const [fourteenDaysAgo] = useState(() => new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10))
+  // Which week's timesheet is being viewed — independent of Recent Entries
+  // below, which always shows the last 14 days regardless of this.
+  const [weekStart, setWeekStart] = useState(() => mondayOf(todayDateString()))
+  const isCurrentWeek = weekStart === mondayOf(todayDateString())
+
   const entriesQuery = useQuery({
     queryKey: ['attendance-entries'],
     queryFn: () => listMyEntries(fourteenDaysAgo),
   })
-  const timesheetQuery = useQuery({ queryKey: ['attendance-timesheet'], queryFn: () => getMyTimesheet() })
+  const timesheetQuery = useQuery({
+    queryKey: ['attendance-timesheet', weekStart],
+    queryFn: () => getMyTimesheet(weekStart),
+  })
   const overtimeQuery = useQuery({
     queryKey: ['overtime-requests', { scope: canManage ? 'org' : 'me' }],
     queryFn: () => (canManage ? listOvertimeRequests() : listMyOvertimeRequests()),
@@ -78,22 +87,71 @@ export default function Attendance() {
   return (
     <>
       <PageHeader title="Attendance">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-          {timesheet && (
-            <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-              This week · {formatDate(timesheet.week_start)} – {formatDate(timesheet.week_end)}
-            </div>
-          )}
-          <button type="button" className="ghost-btn" style={{ display: 'flex', alignItems: 'center', gap: 6 }} onClick={() => setShowRequestModal(true)}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-            Request Overtime
-          </button>
-        </div>
+        <button type="button" className="btn-primary" onClick={() => setShowRequestModal(true)}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          Request Overtime
+        </button>
       </PageHeader>
 
       <main style={{ flexGrow: 1, overflow: 'auto', padding: 32, display: 'flex', flexDirection: 'column', gap: 20, boxSizing: 'border-box' }}>
+        {/* Week navigation */}
+        <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '16px 20px', display: 'flex', alignItems: 'center', gap: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              aria-label="Previous week"
+              onClick={() => setWeekStart((prev) => addDays(prev, -7))}
+              style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 8, width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--text-primary)' }}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M15 18l-6-6 6-6" />
+              </svg>
+            </button>
+            <label>
+              <span className="sr-only">Pick a week</span>
+              <input
+                type="date"
+                value={weekStart}
+                onChange={(e) => e.target.value && setWeekStart(mondayOf(e.target.value))}
+                style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '10px 14px', fontSize: 16, fontFamily: 'inherit', fontWeight: 600, color: 'var(--text-primary)', height: 44, boxSizing: 'border-box' }}
+              />
+            </label>
+            <button
+              type="button"
+              aria-label="Next week"
+              onClick={() => setWeekStart((prev) => addDays(prev, 7))}
+              style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 8, width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--text-primary)' }}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 18l6-6-6-6" />
+              </svg>
+            </button>
+          </div>
+
+          {timesheet && (
+            <div style={{ fontSize: 16, fontWeight: 600 }}>
+              {isCurrentWeek ? 'This week' : 'Week of'}
+              <span style={{ color: 'var(--text-secondary)', fontWeight: 500 }}>
+                {' '}
+                · {formatDate(timesheet.week_start)} – {formatDate(timesheet.week_end)}
+              </span>
+            </div>
+          )}
+
+          {!isCurrentWeek && (
+            <button
+              type="button"
+              className="ghost-btn"
+              style={{ height: 44, fontSize: 14, padding: '0 18px' }}
+              onClick={() => setWeekStart(mondayOf(todayDateString()))}
+            >
+              Jump to Today
+            </button>
+          )}
+        </div>
+
         {/* Clock status */}
         <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', display: 'flex', alignItems: 'center', gap: 20 }}>
           <div
@@ -142,7 +200,7 @@ export default function Attendance() {
           </button>
         </div>
 
-        <div style={{ display: 'flex', gap: 20, flexGrow: 1, minHeight: 0 }}>
+        <div style={{ display: 'flex', gap: 20 }}>
           {/* Weekly timesheet */}
           <div style={{ flex: 1.4, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '20px 24px', display: 'flex', flexDirection: 'column' }}>
             <h2 style={{ fontSize: 15, marginBottom: 14 }}>Weekly Timesheet</h2>
@@ -182,7 +240,7 @@ export default function Attendance() {
 
           {/* Summary */}
           <div style={{ flex: 1, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <h2 style={{ fontSize: 15 }}>This Week</h2>
+            <h2 style={{ fontSize: 15 }}>{isCurrentWeek ? 'This Week' : `Week of ${formatDate(weekStart)}`}</h2>
             <div>
               <div style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--text-secondary)' }}>Regular Hours</div>
               <div style={{ fontFamily: 'var(--font-heading)', fontSize: 28, fontWeight: 700 }}>{timesheet ? timesheet.regular_hours.toFixed(1) : '—'}</div>
@@ -199,7 +257,8 @@ export default function Attendance() {
         </div>
 
         {/* Recent entries */}
-        <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, overflow: 'hidden' }}>
+        <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, overflow: 'hidden', flexGrow: 1, display: 'flex', flexDirection: 'column' }}>
+          <div style={{ overflow: 'auto', flexGrow: 1 }}>
           <table>
             <thead>
               <tr>
@@ -231,6 +290,10 @@ export default function Attendance() {
               )}
             </tbody>
           </table>
+          </div>
+          <div style={{ flexShrink: 0, borderTop: '1px solid var(--border)', padding: '12px 16px', fontSize: 13, color: 'var(--text-secondary)' }}>
+            Last 14 days
+          </div>
         </div>
 
         {/* Overtime requests */}

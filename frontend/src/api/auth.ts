@@ -25,3 +25,39 @@ export async function login(
 export async function verifyPassword(password: string): Promise<void> {
   await apiClient.post('/auth/verify-password', { password })
 }
+
+// Returns a fresh token pair with must_change_password cleared, since that
+// flag is baked into the JWT itself.
+export async function changePassword(currentPassword: string, newPassword: string): Promise<TokenResponse> {
+  const { data } = await apiClient.post<TokenResponse>('/auth/change-password', {
+    current_password: currentPassword,
+    new_password: newPassword,
+  })
+  return data
+}
+
+// Always resolves (204), whether or not the org/email actually exists — the
+// API intentionally never reveals which, so the UI should show one generic
+// message regardless.
+export async function forgotPassword(orgSlug: string, email: string): Promise<void> {
+  await apiClient.post('/auth/forgot-password', { org_slug: orgSlug, email })
+}
+
+export async function resetPassword(token: string, newPassword: string): Promise<TokenResponse> {
+  const { data } = await apiClient.post<TokenResponse>('/auth/reset-password', {
+    token,
+    new_password: newPassword,
+  })
+  return data
+}
+
+// Returns a fresh token pair with email_verified set, since that flag is
+// baked into the JWT itself.
+export async function verifyEmail(token: string): Promise<TokenResponse> {
+  const { data } = await apiClient.post<TokenResponse>('/auth/verify-email', { token })
+  return data
+}
+
+export async function resendVerification(): Promise<void> {
+  await apiClient.post('/auth/resend-verification')
+}

@@ -10,6 +10,7 @@ from app.api.v1.endpoints import (
     leave,
     organizations,
     overtime,
+    users,
 )
 
 api_router = APIRouter()
@@ -22,3 +23,4 @@ api_router.include_router(attendance.router, prefix="/attendance", tags=["attend
 api_router.include_router(overtime.router, prefix="/overtime-requests", tags=["overtime"])
 api_router.include_router(leave.router, prefix="/leave-requests", tags=["leave"])
 api_router.include_router(audit_logs.router, prefix="/audit-logs", tags=["audit-logs"])
+api_router.include_router(users.router, prefix="/users", tags=["users"])

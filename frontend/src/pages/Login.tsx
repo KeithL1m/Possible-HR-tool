@@ -1,5 +1,5 @@
 import { useState, type CSSProperties, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/useAuth'
 
 const inputStyle: CSSProperties = {
@@ -118,6 +118,10 @@ export default function Login() {
         <button type="submit" disabled={submitting} className="btn-primary" style={{ justifyContent: 'center', marginTop: 8 }}>
           {submitting ? 'Signing in…' : 'Sign in'}
         </button>
+
+        <Link to="/forgot-password" style={{ textAlign: 'center', fontSize: 13, color: 'var(--text-secondary)' }}>
+          Forgot password?
+        </Link>
       </form>
     </div>
   )

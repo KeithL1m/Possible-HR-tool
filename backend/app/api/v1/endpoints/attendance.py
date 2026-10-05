@@ -67,6 +67,15 @@ async def my_timesheet(
     )
 
 
+@router.get("/active", response_model=list[TimeEntryRead])
+async def list_active_entries(
+    org_id: uuid.UUID = Depends(get_current_org_id),
+    db: AsyncSession = Depends(get_db),
+    _manager: User = Depends(manager_or_admin),
+) -> list[TimeEntryRead]:
+    return await attendance_service.list_active_entries(db, org_id=org_id)
+
+
 @router.get("/employees/{employee_id}", response_model=list[TimeEntryRead])
 async def list_employee_entries(
     employee_id: uuid.UUID,

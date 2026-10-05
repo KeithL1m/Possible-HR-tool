@@ -45,3 +45,9 @@ export async function getMyTimesheet(weekStart?: string): Promise<Timesheet> {
   })
   return data
 }
+
+// Org-wide — every employee currently clocked in. Manager/admin only.
+export async function listActiveEntries(): Promise<TimeEntry[]> {
+  const { data } = await apiClient.get<TimeEntry[]>('/attendance/active')
+  return data
+}

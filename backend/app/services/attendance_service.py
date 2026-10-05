@@ -45,6 +45,15 @@ async def clock_out(db: AsyncSession, *, org_id: uuid.UUID, employee_id: uuid.UU
     return entry
 
 
+async def list_active_entries(db: AsyncSession, *, org_id: uuid.UUID) -> list[TimeEntry]:
+    """Org-wide — every employee currently clocked in (no clock_out yet), for
+    the "who's working right now" manager/admin view."""
+    result = await db.execute(
+        select(TimeEntry).where(TimeEntry.org_id == org_id, TimeEntry.clock_out.is_(None))
+    )
+    return list(result.scalars().all())
+
+
 async def list_entries(
     db: AsyncSession,
     *,

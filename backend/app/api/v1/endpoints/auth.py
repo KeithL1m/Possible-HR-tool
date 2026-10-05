@@ -6,9 +6,13 @@ from app.core.deps import get_current_user
 from app.models.user import User
 from app.schemas.auth import (
     BootstrapRequest,
+    ChangePasswordRequest,
+    ForgotPasswordRequest,
     LoginRequest,
     RefreshRequest,
+    ResetPasswordRequest,
     TokenResponse,
+    VerifyEmailRequest,
     VerifyPasswordRequest,
 )
 from app.services import auth_service
@@ -40,3 +44,44 @@ async def verify_password(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     await auth_service.verify_password_for_user(db, user_id=current_user.id, password=req.password)
+
+
+@router.post("/change-password", response_model=TokenResponse)
+async def change_password(
+    req: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> TokenResponse:
+    return await auth_service.change_password(
+        db,
+        user_id=current_user.id,
+        current_password=req.current_password,
+        new_password=req.new_password,
+    )
+
+
+@router.post("/forgot-password", status_code=204)
+async def forgot_password(req: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)) -> None:
+    await auth_service.forgot_password(db, org_slug=req.org_slug, email=req.email)
+
+
+@router.post("/reset-password", response_model=TokenResponse)
+async def reset_password(
+    req: ResetPasswordRequest, db: AsyncSession = Depends(get_db)
+) -> TokenResponse:
+    return await auth_service.reset_password(db, token=req.token, new_password=req.new_password)
+
+
+@router.post("/verify-email", response_model=TokenResponse)
+async def verify_email(
+    req: VerifyEmailRequest, db: AsyncSession = Depends(get_db)
+) -> TokenResponse:
+    return await auth_service.verify_email(db, token=req.token)
+
+
+@router.post("/resend-verification", status_code=204)
+async def resend_verification(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    await auth_service.resend_verification(db, user_id=current_user.id)

@@ -1,23 +1,56 @@
+import secrets
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.security import TokenType, create_token, decode_token, hash_password, verify_password
+from app.core.security import (
+    TokenType,
+    create_token,
+    decode_token,
+    hash_password,
+    hash_token,
+    verify_password,
+)
 from app.models.organization import Organization
 from app.models.user import User, UserRole
 from app.schemas.auth import BootstrapRequest, TokenResponse
+from app.services import email_service
+
+RESET_TOKEN_EXPIRY = timedelta(hours=1)
+VERIFICATION_TOKEN_EXPIRY = timedelta(hours=1)
+
+
+def _is_expired(expires_at: datetime) -> bool:
+    # SQLite (used in tests) hands back a tz-naive datetime even for a
+    # DateTime(timezone=True) column; Postgres hands back a tz-aware one.
+    # Treat a naive value as already UTC rather than letting the comparison
+    # raise.
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    return expires_at < datetime.now(UTC)
 
 
 def _issue_token_pair(user: User) -> TokenResponse:
     return TokenResponse(
         access_token=create_token(
-            user_id=user.id, org_id=user.org_id, role=user.role.value, token_type=TokenType.ACCESS
+            user_id=user.id,
+            org_id=user.org_id,
+            role=user.role.value,
+            token_type=TokenType.ACCESS,
+            must_change_password=user.must_change_password,
+            email_verified=user.email_verified,
         ),
         refresh_token=create_token(
-            user_id=user.id, org_id=user.org_id, role=user.role.value, token_type=TokenType.REFRESH
+            user_id=user.id,
+            org_id=user.org_id,
+            role=user.role.value,
+            token_type=TokenType.REFRESH,
+            must_change_password=user.must_change_password,
+            email_verified=user.email_verified,
         ),
     )
 
@@ -41,8 +74,18 @@ async def bootstrap_organization(db: AsyncSession, req: BootstrapRequest) -> Tok
         role=UserRole.ADMIN,
     )
     db.add(admin)
+    await db.flush()
+
+    verification_token = secrets.token_urlsafe(32)
+    admin.email_verification_token_hash = hash_token(verification_token)
+    admin.email_verification_expires_at = datetime.now(UTC) + VERIFICATION_TOKEN_EXPIRY
+
     await db.commit()
     await db.refresh(admin)
+
+    email_service.send_verification_email(
+        to_email=admin.email, verification_token=verification_token
+    )
 
     return _issue_token_pair(admin)
 
@@ -77,6 +120,26 @@ async def verify_password_for_user(db: AsyncSession, *, user_id: uuid.UUID, pass
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password")
 
 
+async def change_password(
+    db: AsyncSession, *, user_id: uuid.UUID, current_password: str, new_password: str
+) -> TokenResponse:
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+    if user is None or not verify_password(current_password, user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect current password"
+        )
+
+    user.hashed_password = hash_password(new_password)
+    user.must_change_password = False
+    await db.commit()
+    await db.refresh(user)
+
+    # Fresh tokens, not just a 204 — must_change_password is baked into the
+    # JWT, so the client needs a new token reflecting the cleared flag.
+    return _issue_token_pair(user)
+
+
 async def refresh_access_token(db: AsyncSession, refresh_token: str) -> TokenResponse:
     invalid = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired refresh token"
@@ -99,3 +162,91 @@ async def refresh_access_token(db: AsyncSession, refresh_token: str) -> TokenRes
         raise invalid
 
     return _issue_token_pair(user)
+
+
+async def forgot_password(db: AsyncSession, *, org_slug: str, email: str) -> None:
+    """Always returns None with no exception, whether or not the org/email
+    exists — the API response must not reveal which is the case."""
+    org_result = await db.execute(select(Organization).where(Organization.slug == org_slug))
+    org = org_result.scalar_one_or_none()
+    if org is None:
+        return
+
+    user_result = await db.execute(select(User).where(User.org_id == org.id, User.email == email))
+    user = user_result.scalar_one_or_none()
+    if user is None or not user.is_active:
+        return
+
+    reset_token = secrets.token_urlsafe(32)
+    user.reset_token_hash = hash_token(reset_token)
+    user.reset_token_expires_at = datetime.now(UTC) + RESET_TOKEN_EXPIRY
+    await db.commit()
+
+    email_service.send_password_reset_email(to_email=user.email, reset_token=reset_token)
+
+
+async def reset_password(db: AsyncSession, *, token: str, new_password: str) -> TokenResponse:
+    invalid = HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired reset token"
+    )
+
+    token_hash = hash_token(token)
+    result = await db.execute(select(User).where(User.reset_token_hash == token_hash))
+    user = result.scalar_one_or_none()
+    if (
+        user is None
+        or user.reset_token_expires_at is None
+        or _is_expired(user.reset_token_expires_at)
+    ):
+        raise invalid
+
+    user.hashed_password = hash_password(new_password)
+    user.must_change_password = False
+    user.reset_token_hash = None
+    user.reset_token_expires_at = None
+    await db.commit()
+    await db.refresh(user)
+
+    return _issue_token_pair(user)
+
+
+async def verify_email(db: AsyncSession, *, token: str) -> TokenResponse:
+    invalid = HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired verification token"
+    )
+
+    token_hash = hash_token(token)
+    result = await db.execute(select(User).where(User.email_verification_token_hash == token_hash))
+    user = result.scalar_one_or_none()
+    if (
+        user is None
+        or user.email_verification_expires_at is None
+        or _is_expired(user.email_verification_expires_at)
+    ):
+        raise invalid
+
+    user.email_verified = True
+    user.email_verification_token_hash = None
+    user.email_verification_expires_at = None
+    await db.commit()
+    await db.refresh(user)
+
+    return _issue_token_pair(user)
+
+
+async def resend_verification(db: AsyncSession, *, user_id: uuid.UUID) -> None:
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if user.email_verified:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already verified")
+
+    verification_token = secrets.token_urlsafe(32)
+    user.email_verification_token_hash = hash_token(verification_token)
+    user.email_verification_expires_at = datetime.now(UTC) + VERIFICATION_TOKEN_EXPIRY
+    await db.commit()
+
+    email_service.send_verification_email(
+        to_email=user.email, verification_token=verification_token
+    )

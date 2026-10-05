@@ -1,3 +1,4 @@
+import hashlib
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from uuid import UUID
@@ -23,7 +24,22 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     return pwd_context.verify(plain_password, hashed_password)
 
 
-def create_token(*, user_id: UUID, org_id: UUID, role: str, token_type: TokenType) -> str:
+def hash_token(token: str) -> str:
+    """Hash a high-entropy random token (reset/verification). sha256 is fine
+    here, unlike passwords, since the input already has enough entropy that
+    a slow hash buys nothing."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def create_token(
+    *,
+    user_id: UUID,
+    org_id: UUID,
+    role: str,
+    token_type: TokenType,
+    must_change_password: bool = False,
+    email_verified: bool = False,
+) -> str:
     now = datetime.now(UTC)
     if token_type is TokenType.ACCESS:
         expire = now + timedelta(minutes=settings.access_token_expire_minutes)
@@ -35,6 +51,8 @@ def create_token(*, user_id: UUID, org_id: UUID, role: str, token_type: TokenTyp
         "org_id": str(org_id),
         "role": role,
         "type": token_type.value,
+        "must_change_password": must_change_password,
+        "email_verified": email_verified,
         "iat": now,
         "exp": expire,
     }
