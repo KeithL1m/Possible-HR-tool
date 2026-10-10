@@ -2,18 +2,21 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.deps import get_current_employee, get_current_org_id, require_role
 from app.models.employee import Employee
+from app.models.organization import Organization
 from app.models.user import User, UserRole
-from app.schemas.attendance import TimeEntryRead, TimesheetResponse
+from app.schemas.attendance import SweepResponse, TimeEntryRead, TimesheetResponse
 from app.services import attendance_service
 
 router = APIRouter()
 
 manager_or_admin = require_role(UserRole.ADMIN, UserRole.MANAGER)
+admin_only = require_role(UserRole.ADMIN)
 
 
 def _default_week_start() -> date:
@@ -74,6 +77,28 @@ async def list_active_entries(
     _manager: User = Depends(manager_or_admin),
 ) -> list[TimeEntryRead]:
     return await attendance_service.list_active_entries(db, org_id=org_id)
+
+
+@router.get("/needs-review", response_model=list[TimeEntryRead])
+async def list_needs_review_entries(
+    org_id: uuid.UUID = Depends(get_current_org_id),
+    db: AsyncSession = Depends(get_db),
+    _manager: User = Depends(manager_or_admin),
+) -> list[TimeEntryRead]:
+    return await attendance_service.list_needs_review_entries(db, org_id=org_id)
+
+
+@router.post("/sweep", response_model=SweepResponse)
+async def trigger_sweep(
+    org_id: uuid.UUID = Depends(get_current_org_id),
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(admin_only),
+) -> SweepResponse:
+    flagged_count = await attendance_service.sweep_forgotten_clockouts(db, org_id=org_id)
+    org = (
+        await db.execute(select(Organization).where(Organization.id == org_id))
+    ).scalar_one()
+    return SweepResponse(flagged_count=flagged_count, last_swept_at=org.last_swept_at)
 
 
 @router.get("/employees/{employee_id}", response_model=list[TimeEntryRead])

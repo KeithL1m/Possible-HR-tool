@@ -5,6 +5,8 @@ export interface Organization {
   name: string
   slug: string
   overtime_threshold_hours: number
+  last_swept_at: string | null
+  last_swept_flagged_count: number | null
   created_at: string
 }
 

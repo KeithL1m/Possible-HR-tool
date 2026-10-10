@@ -1,3 +1,6 @@
+from datetime import datetime
+
+from sqlalchemy import DateTime
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -12,3 +15,7 @@ class Organization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     overtime_threshold_hours: Mapped[int] = mapped_column(
         nullable=False, default=40, server_default="40"
     )
+    # "Proof of life" for the forgotten-clockout sweep — not audit-logged,
+    # since that job runs every 6 hours and would drown out real activity.
+    last_swept_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_swept_flagged_count: Mapped[int | None] = mapped_column(nullable=True)

@@ -51,3 +51,21 @@ export async function listActiveEntries(): Promise<TimeEntry[]> {
   const { data } = await apiClient.get<TimeEntry[]>('/attendance/active')
   return data
 }
+
+// Org-wide — every entry the sweep has flagged, regardless of when. Manager/admin only.
+export async function listNeedsReviewEntries(): Promise<TimeEntry[]> {
+  const { data } = await apiClient.get<TimeEntry[]>('/attendance/needs-review')
+  return data
+}
+
+export interface SweepResult {
+  flagged_count: number
+  last_swept_at: string
+}
+
+// Admin-only, scoped to the caller's own org — the scheduled job (every 6h)
+// does this for every org, but this lets an admin run it on demand.
+export async function triggerSweepNow(): Promise<SweepResult> {
+  const { data } = await apiClient.post<SweepResult>('/attendance/sweep')
+  return data
+}

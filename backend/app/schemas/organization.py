@@ -11,6 +11,8 @@ class OrganizationRead(BaseModel):
     name: str
     slug: str
     overtime_threshold_hours: int
+    last_swept_at: datetime | None
+    last_swept_flagged_count: int | None
     created_at: datetime
 
 

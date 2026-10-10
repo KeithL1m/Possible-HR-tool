@@ -1,9 +1,14 @@
 import { useState, type CSSProperties, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Navigate } from 'react-router-dom'
+import { listNeedsReviewEntries, triggerSweepNow } from '../api/attendance'
+import { listEmployees } from '../api/employees'
 import { getMyOrganization, updateMyOrganization, type Organization } from '../api/organizations'
 import { PageHeader } from '../components/PageHeader'
 import { useAuth } from '../context/useAuth'
+import { useNow } from '../hooks/useNow'
+import { formatRelativeTime } from '../lib/formatActivity'
+import { formatDurationBetween, formatEntryDate, formatTime } from '../lib/formatTime'
 import { getErrorMessage } from '../lib/getErrorMessage'
 
 const labelStyle: CSSProperties = { fontSize: 13, fontWeight: 600 }
@@ -109,6 +114,109 @@ function OrganizationSettingsForm({ organization }: { organization: Organization
   )
 }
 
+function AttendanceSweepStatus({ organization }: { organization: Organization }) {
+  const queryClient = useQueryClient()
+  const now = useNow()
+  const [error, setError] = useState<string | null>(null)
+
+  const employeesQuery = useQuery({ queryKey: ['employees'], queryFn: listEmployees })
+  const employeeById = new Map((employeesQuery.data ?? []).map((e) => [e.id, e]))
+
+  const needsReviewQuery = useQuery({
+    queryKey: ['attendance-needs-review'],
+    queryFn: listNeedsReviewEntries,
+  })
+  const flaggedEntries = needsReviewQuery.data ?? []
+
+  const mutation = useMutation({
+    mutationFn: triggerSweepNow,
+    onSuccess: (result) => {
+      queryClient.setQueryData(['organization'], (old: Organization | undefined) =>
+        old
+          ? { ...old, last_swept_at: result.last_swept_at, last_swept_flagged_count: result.flagged_count }
+          : old,
+      )
+      queryClient.invalidateQueries({ queryKey: ['attendance-needs-review'] })
+    },
+    onError: (err) => setError(getErrorMessage(err, 'Could not run the sweep — try again.')),
+  })
+
+  const flaggedCount = organization.last_swept_flagged_count ?? 0
+
+  return (
+    <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px' }}>
+      <h2 style={{ fontSize: 15 }}>Attendance Sweep</h2>
+      <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4, marginBottom: 18 }}>
+        Flags shifts left open too long (16+ hours) for manager review. Runs automatically every 6 hours.
+      </div>
+
+      {error && <div className="badge warn" style={{ marginBottom: 14 }}>{error}</div>}
+
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, marginBottom: 18 }}>
+        <div style={{ fontSize: 14 }}>
+          {organization.last_swept_at ? (
+            <>
+              Last ran {formatRelativeTime(organization.last_swept_at)}
+              <span style={{ color: 'var(--text-secondary)' }}>
+                {' '}
+                · {flaggedCount} {flaggedCount === 1 ? 'entry' : 'entries'} flagged
+              </span>
+            </>
+          ) : (
+            <span style={{ color: 'var(--text-secondary)' }}>Hasn't run yet.</span>
+          )}
+        </div>
+        <button
+          type="button"
+          className="ghost-btn"
+          disabled={mutation.isPending}
+          onClick={() => {
+            setError(null)
+            mutation.mutate()
+          }}
+        >
+          {mutation.isPending ? 'Running…' : 'Run Sweep Now'}
+        </button>
+      </div>
+
+      {flaggedEntries.length > 0 && (
+        <table>
+          <thead>
+            <tr>
+              <th>Employee</th>
+              <th>Clocked In</th>
+              <th>Reason</th>
+            </tr>
+          </thead>
+          <tbody>
+            {flaggedEntries.map((entry) => {
+              const employee = employeeById.get(entry.employee_id)
+              return (
+                <tr key={entry.id}>
+                  <td style={{ fontWeight: 600 }}>
+                    {employee ? `${employee.first_name} ${employee.last_name}` : entry.employee_id}
+                  </td>
+                  <td style={{ color: 'var(--text-secondary)' }}>
+                    {formatEntryDate(entry.clock_in)} at {formatTime(entry.clock_in)}
+                  </td>
+                  <td style={{ color: 'var(--text-secondary)' }}>
+                    {entry.clock_out
+                      ? `Open ${formatDurationBetween(entry.clock_in, entry.clock_out)} before clocking out`
+                      : `Still clocked in — open ${formatDurationBetween(entry.clock_in, now.toISOString())} and counting`}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      )}
+      {needsReviewQuery.isSuccess && flaggedEntries.length === 0 && (
+        <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Nothing currently flagged.</div>
+      )}
+    </div>
+  )
+}
+
 export default function Settings() {
   const { role } = useAuth()
   const orgQuery = useQuery({ queryKey: ['organization'], queryFn: getMyOrganization })
@@ -123,7 +231,12 @@ export default function Settings() {
       <main style={{ flexGrow: 1, overflow: 'auto', padding: 32, display: 'flex', flexDirection: 'column', gap: 20, boxSizing: 'border-box' }}>
         {orgQuery.isLoading && <div style={{ color: 'var(--text-secondary)' }}>Loading…</div>}
         {orgQuery.isError && <div className="badge warn">Could not load organization settings.</div>}
-        {orgQuery.data && <OrganizationSettingsForm organization={orgQuery.data} />}
+        {orgQuery.data && (
+          <>
+            <OrganizationSettingsForm organization={orgQuery.data} />
+            <AttendanceSweepStatus organization={orgQuery.data} />
+          </>
+        )}
       </main>
     </>
   )

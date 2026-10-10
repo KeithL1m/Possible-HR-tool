@@ -9,6 +9,49 @@ from app.models.organization import Organization
 from app.models.time_entry import TimeEntry
 from app.schemas.attendance import TimesheetDay, TimesheetResponse
 
+# Duration-based, not calendar-day-based: a continuously open entry this long
+# is implausible as a real shift, regardless of timezone or whether it spans
+# midnight (a legitimate overnight shift would otherwise be misflagged by a
+# calendar-midnight rule).
+FORGOTTEN_CLOCKOUT_THRESHOLD = timedelta(hours=16)
+
+
+async def sweep_forgotten_clockouts(db: AsyncSession, *, org_id: uuid.UUID | None = None) -> int:
+    """Flags time entries that have been open too long to be a real shift.
+    With org_id=None (the scheduled job), this runs for every tenant, not on
+    behalf of a logged-in user; passed an org_id (the manual "run now"
+    trigger), it's scoped to just that org, since one org's admin shouldn't
+    be able to kick off a sweep of every other tenant's data.
+
+    Also stamps last_swept_at/last_swept_flagged_count on every org this
+    pass covers, even ones with nothing flagged — that's the "proof of
+    life" signal shown on the Settings page, deliberately not audit-logged
+    since this runs every 6 hours and would drown out real activity there.
+    """
+    cutoff = datetime.now(UTC) - FORGOTTEN_CLOCKOUT_THRESHOLD
+    entries_query = select(TimeEntry).where(
+        TimeEntry.clock_out.is_(None), TimeEntry.clock_in < cutoff
+    )
+    if org_id is not None:
+        entries_query = entries_query.where(TimeEntry.org_id == org_id)
+    entries = list((await db.execute(entries_query)).scalars().all())
+
+    flagged_counts: dict[uuid.UUID, int] = {}
+    for entry in entries:
+        entry.needs_review = True
+        flagged_counts[entry.org_id] = flagged_counts.get(entry.org_id, 0) + 1
+
+    orgs_query = select(Organization)
+    if org_id is not None:
+        orgs_query = orgs_query.where(Organization.id == org_id)
+    now = datetime.now(UTC)
+    for org in (await db.execute(orgs_query)).scalars().all():
+        org.last_swept_at = now
+        org.last_swept_flagged_count = flagged_counts.get(org.id, 0)
+
+    await db.commit()
+    return len(entries)
+
 
 async def _get_open_entry(
     db: AsyncSession, *, org_id: uuid.UUID, employee_id: uuid.UUID
@@ -50,6 +93,19 @@ async def list_active_entries(db: AsyncSession, *, org_id: uuid.UUID) -> list[Ti
     the "who's working right now" manager/admin view."""
     result = await db.execute(
         select(TimeEntry).where(TimeEntry.org_id == org_id, TimeEntry.clock_out.is_(None))
+    )
+    return list(result.scalars().all())
+
+
+async def list_needs_review_entries(db: AsyncSession, *, org_id: uuid.UUID) -> list[TimeEntry]:
+    """Org-wide — every entry the sweep (or a future manual flag) has marked
+    needs_review, regardless of when that happened, so a manager can see
+    what's actually outstanding rather than just the count from the most
+    recent sweep run."""
+    result = await db.execute(
+        select(TimeEntry)
+        .where(TimeEntry.org_id == org_id, TimeEntry.needs_review.is_(True))
+        .order_by(TimeEntry.clock_in)
     )
     return list(result.scalars().all())
 

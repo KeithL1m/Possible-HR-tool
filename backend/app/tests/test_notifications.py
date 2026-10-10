@@ -1,0 +1,206 @@
+from app.tests.conftest import bootstrap_org
+from app.tests.test_attendance import _create_employee_for_admin
+
+
+def _auth_header(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def _create_linked_worker(client, admin_headers, email: str = "worker@acme-corp.com") -> dict:
+    """Creates an Employee + an employee-role login linked to it, logs in as
+    them, and returns their tokens plus the employee id."""
+    employee_resp = await client.post(
+        "/api/v1/employees",
+        headers=admin_headers,
+        json={"first_name": "Jamie", "last_name": "Worker", "job_title": "Engineer", "hire_date": "2024-01-01"},
+    )
+    employee_id = employee_resp.json()["id"]
+
+    user_resp = await client.post(
+        "/api/v1/users",
+        headers=admin_headers,
+        json={"email": email, "role": "employee", "employee_id": employee_id},
+    )
+    temp_password = user_resp.json()["temporary_password"]
+
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"org_slug": "acme", "email": email, "password": temp_password},
+    )
+    return {"tokens": login_resp.json(), "employee_id": employee_id}
+
+
+async def test_leave_submission_notifies_managers_but_not_the_submitter(client):
+    tokens = await bootstrap_org(client)
+    admin_headers = _auth_header(tokens["access_token"])
+    await _create_employee_for_admin(client, admin_headers)
+
+    worker = await _create_linked_worker(client, admin_headers)
+    worker_headers = _auth_header(worker["tokens"]["access_token"])
+
+    # The admin submitting their own request shouldn't notify themselves.
+    await client.post(
+        "/api/v1/leave-requests",
+        headers=admin_headers,
+        json={
+            "leave_type": "vacation",
+            "start_date": "2026-10-05",
+            "end_date": "2026-10-09",
+            "reason": "Trip",
+        },
+    )
+    admin_unread = await client.get("/api/v1/notifications/unread-count", headers=admin_headers)
+    assert admin_unread.json()["count"] == 0
+
+    # The worker submitting should notify the admin (the only manager/admin here).
+    submit_resp = await client.post(
+        "/api/v1/leave-requests",
+        headers=worker_headers,
+        json={
+            "leave_type": "sick",
+            "start_date": "2026-10-10",
+            "end_date": "2026-10-10",
+            "reason": "Flu",
+        },
+    )
+    assert submit_resp.status_code == 201, submit_resp.text
+
+    admin_unread_after = await client.get(
+        "/api/v1/notifications/unread-count", headers=admin_headers
+    )
+    assert admin_unread_after.json()["count"] == 1
+
+    admin_list = await client.get("/api/v1/notifications", headers=admin_headers)
+    assert "Jamie Worker" in admin_list.json()[0]["message"]
+    assert "sick" in admin_list.json()[0]["message"]
+
+    # The worker themselves shouldn't be notified about their own submission.
+    worker_unread = await client.get("/api/v1/notifications/unread-count", headers=worker_headers)
+    assert worker_unread.json()["count"] == 0
+
+
+async def test_leave_decision_notifies_the_employee(client):
+    tokens = await bootstrap_org(client)
+    admin_headers = _auth_header(tokens["access_token"])
+
+    worker = await _create_linked_worker(client, admin_headers)
+    worker_headers = _auth_header(worker["tokens"]["access_token"])
+
+    create_resp = await client.post(
+        "/api/v1/leave-requests",
+        headers=worker_headers,
+        json={
+            "leave_type": "vacation",
+            "start_date": "2026-10-05",
+            "end_date": "2026-10-09",
+            "reason": "Trip",
+        },
+    )
+    request_id = create_resp.json()["id"]
+
+    await client.patch(f"/api/v1/leave-requests/{request_id}/approve", headers=admin_headers)
+
+    worker_unread = await client.get("/api/v1/notifications/unread-count", headers=worker_headers)
+    assert worker_unread.json()["count"] == 1
+
+    worker_list = await client.get("/api/v1/notifications", headers=worker_headers)
+    assert "approved" in worker_list.json()[0]["message"]
+    assert worker_list.json()[0]["entity_type"] == "leave_request"
+    assert worker_list.json()[0]["entity_id"] == request_id
+
+
+async def test_overtime_submission_and_decision_notify_correctly(client):
+    tokens = await bootstrap_org(client)
+    admin_headers = _auth_header(tokens["access_token"])
+
+    worker = await _create_linked_worker(client, admin_headers)
+    worker_headers = _auth_header(worker["tokens"]["access_token"])
+
+    create_resp = await client.post(
+        "/api/v1/overtime-requests",
+        headers=worker_headers,
+        json={"date": "2026-10-01", "expected_hours": 3.5, "reason": "Launch prep"},
+    )
+    request_id = create_resp.json()["id"]
+
+    admin_unread = await client.get("/api/v1/notifications/unread-count", headers=admin_headers)
+    assert admin_unread.json()["count"] == 1
+    admin_list = await client.get("/api/v1/notifications", headers=admin_headers)
+    assert "requested overtime" in admin_list.json()[0]["message"]
+
+    await client.patch(f"/api/v1/overtime-requests/{request_id}/reject", headers=admin_headers)
+
+    worker_unread = await client.get("/api/v1/notifications/unread-count", headers=worker_headers)
+    assert worker_unread.json()["count"] == 1
+    worker_list = await client.get("/api/v1/notifications", headers=worker_headers)
+    assert "rejected" in worker_list.json()[0]["message"]
+
+
+async def test_mark_read_and_mark_all_read(client):
+    tokens = await bootstrap_org(client)
+    admin_headers = _auth_header(tokens["access_token"])
+
+    worker = await _create_linked_worker(client, admin_headers)
+    worker_headers = _auth_header(worker["tokens"]["access_token"])
+
+    await client.post(
+        "/api/v1/leave-requests",
+        headers=worker_headers,
+        json={
+            "leave_type": "vacation",
+            "start_date": "2026-10-05",
+            "end_date": "2026-10-09",
+            "reason": "Trip",
+        },
+    )
+    await client.post(
+        "/api/v1/overtime-requests",
+        headers=worker_headers,
+        json={"date": "2026-10-01", "expected_hours": 2, "reason": "Deploy"},
+    )
+
+    unread = await client.get("/api/v1/notifications/unread-count", headers=admin_headers)
+    assert unread.json()["count"] == 2
+
+    notifications = (await client.get("/api/v1/notifications", headers=admin_headers)).json()
+    first_id = notifications[0]["id"]
+
+    read_resp = await client.post(f"/api/v1/notifications/{first_id}/read", headers=admin_headers)
+    assert read_resp.status_code == 200, read_resp.text
+    assert read_resp.json()["read_at"] is not None
+
+    after_one_read = await client.get("/api/v1/notifications/unread-count", headers=admin_headers)
+    assert after_one_read.json()["count"] == 1
+
+    mark_all_resp = await client.post("/api/v1/notifications/read-all", headers=admin_headers)
+    assert mark_all_resp.status_code == 204
+
+    after_all_read = await client.get("/api/v1/notifications/unread-count", headers=admin_headers)
+    assert after_all_read.json()["count"] == 0
+
+
+async def test_cannot_mark_someone_elses_notification_as_read(client):
+    tokens = await bootstrap_org(client)
+    admin_headers = _auth_header(tokens["access_token"])
+
+    worker = await _create_linked_worker(client, admin_headers)
+    worker_headers = _auth_header(worker["tokens"]["access_token"])
+
+    await client.post(
+        "/api/v1/leave-requests",
+        headers=worker_headers,
+        json={
+            "leave_type": "vacation",
+            "start_date": "2026-10-05",
+            "end_date": "2026-10-09",
+            "reason": "Trip",
+        },
+    )
+
+    admin_notifications = (await client.get("/api/v1/notifications", headers=admin_headers)).json()
+    notification_id = admin_notifications[0]["id"]
+
+    resp = await client.post(
+        f"/api/v1/notifications/{notification_id}/read", headers=worker_headers
+    )
+    assert resp.status_code == 404

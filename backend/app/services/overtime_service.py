@@ -5,9 +5,10 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.employee import Employee
 from app.models.overtime_request import OvertimeRequest, OvertimeRequestStatus
 from app.schemas.overtime import OvertimeRequestCreate
-from app.services import audit_service
+from app.services import audit_service, notification_service
 
 
 async def create_request(
@@ -15,6 +16,25 @@ async def create_request(
 ) -> OvertimeRequest:
     request = OvertimeRequest(org_id=org_id, employee_id=employee_id, **data.model_dump())
     db.add(request)
+    await db.flush()  # populate request.id before notifying below
+
+    employee = (
+        await db.execute(
+            select(Employee).where(Employee.id == employee_id, Employee.org_id == org_id)
+        )
+    ).scalar_one()
+    await notification_service.notify_managers_of_submission(
+        db,
+        org_id=org_id,
+        submitter_user_id=employee.user_id,
+        message=(
+            f"{employee.first_name} {employee.last_name} requested overtime on "
+            f"{data.date} ({data.expected_hours}h)"
+        ),
+        entity_type="overtime_request",
+        entity_id=request.id,
+    )
+
     await db.commit()
     await db.refresh(request)
     return request
@@ -71,6 +91,14 @@ async def approve(
         entity_type="overtime_request",
         entity_id=request.id,
     )
+    await notification_service.notify_employee_of_decision(
+        db,
+        org_id=org_id,
+        employee_id=request.employee_id,
+        message=f"Your overtime request for {request.date} was approved",
+        entity_type="overtime_request",
+        entity_id=request.id,
+    )
     await db.commit()
     await db.refresh(request)
     return request
@@ -89,6 +117,14 @@ async def reject(
         org_id=org_id,
         actor_user_id=decided_by,
         action="overtime_request.rejected",
+        entity_type="overtime_request",
+        entity_id=request.id,
+    )
+    await notification_service.notify_employee_of_decision(
+        db,
+        org_id=org_id,
+        employee_id=request.employee_id,
+        message=f"Your overtime request for {request.date} was rejected",
         entity_type="overtime_request",
         entity_id=request.id,
     )

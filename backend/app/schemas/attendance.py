@@ -26,3 +26,8 @@ class TimesheetResponse(BaseModel):
     regular_hours: float
     overtime_hours: float
     total_hours: float
+
+
+class SweepResponse(BaseModel):
+    flagged_count: int
+    last_swept_at: datetime

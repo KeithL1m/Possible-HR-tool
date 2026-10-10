@@ -257,7 +257,10 @@ export default function Attendance() {
         </div>
 
         {/* Recent entries */}
-        <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, overflow: 'hidden', flexGrow: 1, display: 'flex', flexDirection: 'column' }}>
+        <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, overflow: 'hidden', flexGrow: 1, minHeight: 280, display: 'flex', flexDirection: 'column' }}>
+          <div style={{ padding: '16px 16px 0', flexShrink: 0 }}>
+            <h2 style={{ fontSize: 15, padding: '0 4px 12px' }}>Recent Entries</h2>
+          </div>
           <div style={{ overflow: 'auto', flexGrow: 1 }}>
           <table>
             <thead>
@@ -297,7 +300,7 @@ export default function Attendance() {
         </div>
 
         {/* Overtime requests */}
-        <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, overflow: 'hidden' }}>
+        <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, overflow: 'hidden', minHeight: 240 }}>
           <div style={{ padding: '16px 16px 0' }}>
             <h2 style={{ fontSize: 15, padding: '0 4px 12px' }}>{canManage ? 'Overtime Requests' : 'My Overtime Requests'}</h2>
           </div>

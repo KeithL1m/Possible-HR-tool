@@ -1,10 +1,21 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
+from app.core import scheduler
 from app.core.config import settings
 
-app = FastAPI(title="HR Tool API", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    scheduler.start()
+    yield
+    scheduler.shutdown()
+
+
+app = FastAPI(title="HR Tool API", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

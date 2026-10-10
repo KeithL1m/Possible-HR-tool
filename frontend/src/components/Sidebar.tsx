@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router-dom'
 import { useAuth } from '../context/useAuth'
+import { NotificationBell } from './NotificationBell'
 
 const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   isActive ? 'nav-item active' : 'nav-item'
@@ -40,12 +41,13 @@ export function Sidebar() {
         >
           H
         </div>
-        <div>
+        <div style={{ flexGrow: 1 }}>
           <div style={{ fontFamily: 'var(--font-heading)', fontWeight: 700, fontSize: 15, lineHeight: 1.2 }}>
             HR Tool
           </div>
           <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Workspace</div>
         </div>
+        <NotificationBell />
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>

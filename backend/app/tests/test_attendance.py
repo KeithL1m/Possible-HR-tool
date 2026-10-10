@@ -7,6 +7,7 @@ from app.core.database import AsyncSessionLocal
 from app.models.organization import Organization
 from app.models.time_entry import TimeEntry
 from app.models.user import User
+from app.services import attendance_service
 from app.tests.conftest import bootstrap_org
 from app.tests.test_employees import _create_employee_role_user
 
@@ -147,6 +148,192 @@ async def test_active_entries_lists_only_currently_clocked_in(client):
     await client.post("/api/v1/attendance/clock-out", headers=headers)
     after_clock_out = await client.get("/api/v1/attendance/active", headers=headers)
     assert after_clock_out.json() == []
+
+
+async def test_sweep_flags_entries_open_too_long_but_not_recent_ones(client):
+    tokens = await bootstrap_org(client)
+    headers = _auth_header(tokens["access_token"])
+    employee_id = await _create_employee_for_admin(client, headers)
+
+    async with AsyncSessionLocal() as db:
+        org = (
+            await db.execute(select(Organization).where(Organization.slug == "acme"))
+        ).scalar_one()
+
+        stale = TimeEntry(
+            org_id=org.id,
+            employee_id=uuid.UUID(employee_id),
+            clock_in=datetime.now(UTC) - timedelta(hours=20),
+            clock_out=None,
+        )
+        recent = TimeEntry(
+            org_id=org.id,
+            employee_id=uuid.UUID(employee_id),
+            clock_in=datetime.now(UTC) - timedelta(hours=2),
+            clock_out=None,
+        )
+        old_but_closed = TimeEntry(
+            org_id=org.id,
+            employee_id=uuid.UUID(employee_id),
+            clock_in=datetime.now(UTC) - timedelta(days=5),
+            clock_out=datetime.now(UTC) - timedelta(days=5) + timedelta(hours=8),
+        )
+        db.add_all([stale, recent, old_but_closed])
+        await db.commit()
+
+        flagged_count = await attendance_service.sweep_forgotten_clockouts(db)
+        assert flagged_count == 1
+
+        await db.refresh(stale)
+        await db.refresh(recent)
+        await db.refresh(old_but_closed)
+        assert stale.needs_review is True
+        assert recent.needs_review is False
+        assert old_but_closed.needs_review is False
+
+        await db.refresh(org)
+        assert org.last_swept_at is not None
+        assert org.last_swept_flagged_count == 1
+
+
+async def test_sweep_stamps_last_swept_at_even_when_nothing_flagged(client):
+    tokens = await bootstrap_org(client)
+    headers = _auth_header(tokens["access_token"])
+    await _create_employee_for_admin(client, headers)
+
+    async with AsyncSessionLocal() as db:
+        org = (
+            await db.execute(select(Organization).where(Organization.slug == "acme"))
+        ).scalar_one()
+        assert org.last_swept_at is None
+
+        flagged_count = await attendance_service.sweep_forgotten_clockouts(db)
+        assert flagged_count == 0
+
+        await db.refresh(org)
+        assert org.last_swept_at is not None
+        assert org.last_swept_flagged_count == 0
+
+
+async def test_admin_can_trigger_sweep_now(client):
+    tokens = await bootstrap_org(client)
+    headers = _auth_header(tokens["access_token"])
+    employee_id = await _create_employee_for_admin(client, headers)
+
+    async with AsyncSessionLocal() as db:
+        org = (
+            await db.execute(select(Organization).where(Organization.slug == "acme"))
+        ).scalar_one()
+        db.add(
+            TimeEntry(
+                org_id=org.id,
+                employee_id=uuid.UUID(employee_id),
+                clock_in=datetime.now(UTC) - timedelta(hours=20),
+                clock_out=None,
+            )
+        )
+        await db.commit()
+
+    resp = await client.post("/api/v1/attendance/sweep", headers=headers)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["flagged_count"] == 1
+    assert body["last_swept_at"] is not None
+
+    org_resp = await client.get("/api/v1/organizations/me", headers=headers)
+    assert org_resp.json()["last_swept_flagged_count"] == 1
+
+
+async def test_manual_sweep_does_not_touch_other_orgs(client):
+    tokens = await bootstrap_org(client)
+    headers = _auth_header(tokens["access_token"])
+    employee_id = await _create_employee_for_admin(client, headers)
+
+    other_bootstrap = {
+        "setup_token": "test-bootstrap-token",
+        "org_name": "Other Co",
+        "org_slug": "other-co",
+        "admin_email": "admin@other-co.com",
+        "admin_password": "a-different-password-123",
+    }
+    await client.post("/api/v1/auth/bootstrap", json=other_bootstrap)
+
+    async with AsyncSessionLocal() as db:
+        acme = (
+            await db.execute(select(Organization).where(Organization.slug == "acme"))
+        ).scalar_one()
+        other = (
+            await db.execute(select(Organization).where(Organization.slug == "other-co"))
+        ).scalar_one()
+        db.add(
+            TimeEntry(
+                org_id=acme.id,
+                employee_id=uuid.UUID(employee_id),
+                clock_in=datetime.now(UTC) - timedelta(hours=20),
+                clock_out=None,
+            )
+        )
+        await db.commit()
+
+    await client.post("/api/v1/attendance/sweep", headers=headers)
+
+    async with AsyncSessionLocal() as db:
+        other = (
+            await db.execute(select(Organization).where(Organization.slug == "other-co"))
+        ).scalar_one()
+        assert other.last_swept_at is None
+
+
+async def test_non_admin_cannot_trigger_sweep(client):
+    await bootstrap_org(client)
+    await _create_employee_role_user("worker@acme-corp.com", "worker-password-123")
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "org_slug": "acme",
+            "email": "worker@acme-corp.com",
+            "password": "worker-password-123",
+        },
+    )
+    worker_headers = _auth_header(login_resp.json()["access_token"])
+
+    resp = await client.post("/api/v1/attendance/sweep", headers=worker_headers)
+    assert resp.status_code == 403
+
+
+async def test_needs_review_lists_only_flagged_entries(client):
+    tokens = await bootstrap_org(client)
+    headers = _auth_header(tokens["access_token"])
+    employee_id = await _create_employee_for_admin(client, headers)
+
+    async with AsyncSessionLocal() as db:
+        org = (
+            await db.execute(select(Organization).where(Organization.slug == "acme"))
+        ).scalar_one()
+        db.add_all(
+            [
+                TimeEntry(
+                    org_id=org.id,
+                    employee_id=uuid.UUID(employee_id),
+                    clock_in=datetime.now(UTC) - timedelta(hours=20),
+                    clock_out=None,
+                ),
+                TimeEntry(
+                    org_id=org.id,
+                    employee_id=uuid.UUID(employee_id),
+                    clock_in=datetime.now(UTC) - timedelta(hours=2),
+                    clock_out=None,
+                ),
+            ]
+        )
+        await db.commit()
+        await attendance_service.sweep_forgotten_clockouts(db)
+
+    resp = await client.get("/api/v1/attendance/needs-review", headers=headers)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert len(body) == 1
+    assert body[0]["needs_review"] is True
 
 
 async def test_employee_role_cannot_view_active_entries(client):
