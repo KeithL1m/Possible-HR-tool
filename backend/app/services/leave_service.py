@@ -7,8 +7,92 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.employee import Employee
 from app.models.leave_request import LeaveRequest, LeaveRequestStatus
-from app.schemas.leave import LeaveRequestCreate
-from app.services import audit_service, notification_service
+from app.models.leave_type_config import LeaveTypeConfig
+from app.models.leave_type_override import LeaveTypeOverride
+from app.schemas.leave import LeaveBalanceRead, LeaveRequestCreate
+from app.services import audit_service, leave_type_service, notification_service
+
+
+def _day_count(start_date, end_date) -> int:
+    return (end_date - start_date).days + 1
+
+
+async def _get_leave_type_or_404(
+    db: AsyncSession, *, org_id: uuid.UUID, leave_type_id: uuid.UUID
+) -> LeaveTypeConfig:
+    result = await db.execute(
+        select(LeaveTypeConfig).where(
+            LeaveTypeConfig.id == leave_type_id, LeaveTypeConfig.org_id == org_id
+        )
+    )
+    leave_type = result.scalar_one_or_none()
+    if leave_type is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Leave type not found")
+    return leave_type
+
+
+async def get_balance(
+    db: AsyncSession, *, org_id: uuid.UUID, employee_id: uuid.UUID, leave_type_id: uuid.UUID
+) -> LeaveBalanceRead:
+    """A per-employee override, if one exists, wins over the org's default
+    for this leave type — see LeaveTypeOverride. "Used" is computed on the
+    fly from approved requests rather than a stored counter, so it can
+    never drift out of sync. A request's year is based on its start_date —
+    one spanning New Year's is attributed entirely to the year it starts in
+    (a deliberate simplification, not a bug)."""
+    leave_type = await _get_leave_type_or_404(db, org_id=org_id, leave_type_id=leave_type_id)
+
+    override = (
+        await db.execute(
+            select(LeaveTypeOverride).where(
+                LeaveTypeOverride.org_id == org_id,
+                LeaveTypeOverride.employee_id == employee_id,
+                LeaveTypeOverride.leave_type_id == leave_type_id,
+            )
+        )
+    ).scalar_one_or_none()
+    allocated = override.days_per_year if override is not None else leave_type.default_days_per_year
+
+    if allocated is None:
+        return LeaveBalanceRead(
+            leave_type_id=leave_type_id,
+            leave_type_name=leave_type.name,
+            allocated=None,
+            used=0,
+            available=None,
+        )
+
+    approved = (
+        await db.execute(
+            select(LeaveRequest).where(
+                LeaveRequest.org_id == org_id,
+                LeaveRequest.employee_id == employee_id,
+                LeaveRequest.leave_type_id == leave_type_id,
+                LeaveRequest.status == LeaveRequestStatus.APPROVED,
+            )
+        )
+    ).scalars().all()
+
+    current_year = datetime.now(UTC).year
+    used = sum(_day_count(r.start_date, r.end_date) for r in approved if r.start_date.year == current_year)
+
+    return LeaveBalanceRead(
+        leave_type_id=leave_type_id,
+        leave_type_name=leave_type.name,
+        allocated=allocated,
+        used=used,
+        available=allocated - used,
+    )
+
+
+async def get_all_balances(
+    db: AsyncSession, *, org_id: uuid.UUID, employee_id: uuid.UUID
+) -> list[LeaveBalanceRead]:
+    leave_types = await leave_type_service.list_leave_types(db, org_id=org_id)
+    return [
+        await get_balance(db, org_id=org_id, employee_id=employee_id, leave_type_id=lt.id)
+        for lt in leave_types
+    ]
 
 
 async def _has_overlap(
@@ -35,6 +119,19 @@ async def create_request(
             detail="This overlaps an existing pending or approved leave request",
         )
 
+    balance = await get_balance(
+        db, org_id=org_id, employee_id=employee_id, leave_type_id=data.leave_type_id
+    )
+    requested_days = _day_count(data.start_date, data.end_date)
+    if balance.available is not None and requested_days > balance.available:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"This request needs {requested_days} day(s) but only "
+                f"{balance.available} {balance.leave_type_name} day(s) remain this year"
+            ),
+        )
+
     request = LeaveRequest(org_id=org_id, employee_id=employee_id, **data.model_dump())
     db.add(request)
     await db.flush()  # populate request.id before notifying below
@@ -49,7 +146,7 @@ async def create_request(
         org_id=org_id,
         submitter_user_id=employee.user_id,
         message=(
-            f"{employee.first_name} {employee.last_name} requested {data.leave_type.value} "
+            f"{employee.first_name} {employee.last_name} requested {balance.leave_type_name} "
             f"leave ({data.start_date} – {data.end_date})"
         ),
         entity_type="leave_request",
@@ -102,6 +199,9 @@ async def approve(
     request.decided_by = decided_by
     request.decided_at = datetime.now(UTC)
 
+    leave_type = await _get_leave_type_or_404(
+        db, org_id=org_id, leave_type_id=request.leave_type_id
+    )
     await audit_service.record(
         db,
         org_id=org_id,
@@ -115,7 +215,7 @@ async def approve(
         org_id=org_id,
         employee_id=request.employee_id,
         message=(
-            f"Your {request.leave_type.value} leave request "
+            f"Your {leave_type.name} leave request "
             f"({request.start_date} – {request.end_date}) was approved"
         ),
         entity_type="leave_request",
@@ -134,6 +234,9 @@ async def reject(
     request.decided_by = decided_by
     request.decided_at = datetime.now(UTC)
 
+    leave_type = await _get_leave_type_or_404(
+        db, org_id=org_id, leave_type_id=request.leave_type_id
+    )
     await audit_service.record(
         db,
         org_id=org_id,
@@ -147,7 +250,7 @@ async def reject(
         org_id=org_id,
         employee_id=request.employee_id,
         message=(
-            f"Your {request.leave_type.value} leave request "
+            f"Your {leave_type.name} leave request "
             f"({request.start_date} – {request.end_date}) was rejected"
         ),
         entity_type="leave_request",

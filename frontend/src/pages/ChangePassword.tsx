@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type FormEvent } from 'react'
+import { useEffect, useState, type CSSProperties, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/useAuth'
 import { getErrorMessage } from '../lib/getErrorMessage'
@@ -23,6 +23,13 @@ export default function ChangePassword() {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [succeeded, setSucceeded] = useState(false)
+
+  useEffect(() => {
+    if (!succeeded) return
+    const timer = setTimeout(() => navigate('/dashboard'), 1500)
+    return () => clearTimeout(timer)
+  }, [succeeded, navigate])
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -36,12 +43,40 @@ export default function ChangePassword() {
     setSubmitting(true)
     try {
       await changePassword(currentPassword, newPassword)
-      navigate('/dashboard')
+      setSucceeded(true)
     } catch (err) {
       setError(getErrorMessage(err, 'Could not change your password — check your current password and try again.'))
     } finally {
       setSubmitting(false)
     }
+  }
+
+  if (succeeded) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
+        <div
+          style={{
+            background: 'var(--surface)',
+            border: '1px solid var(--border)',
+            borderRadius: 16,
+            padding: '40px 36px',
+            width: 380,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 12,
+            textAlign: 'center',
+            boxSizing: 'border-box',
+          }}
+        >
+          <div className="badge success">Password changed</div>
+          <h1 style={{ fontSize: 19 }}>You're all set</h1>
+          <p style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
+            Taking you to your dashboard…
+          </p>
+        </div>
+      </div>
+    )
   }
 
   return (

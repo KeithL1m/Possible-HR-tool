@@ -9,12 +9,6 @@ from app.core.database import Base
 from app.models.mixins import TenantMixin, TimestampMixin, UUIDPrimaryKeyMixin
 
 
-class LeaveType(StrEnum):
-    VACATION = "vacation"
-    SICK = "sick"
-    UNPAID = "unpaid"
-
-
 class LeaveRequestStatus(StrEnum):
     PENDING = "pending"
     APPROVED = "approved"
@@ -27,13 +21,9 @@ class LeaveRequest(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     employee_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("employees.id"), index=True, nullable=False
     )
-    leave_type: Mapped[LeaveType] = mapped_column(
-        Enum(
-            LeaveType,
-            name="leave_type",
-            values_callable=lambda enum_cls: [e.value for e in enum_cls],
-        ),
-        nullable=False,
+    # Org-defined, not a fixed enum — see LeaveTypeConfig.
+    leave_type_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("leave_type_configs.id"), index=True, nullable=False
     )
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     end_date: Mapped[date] = mapped_column(Date, nullable=False)

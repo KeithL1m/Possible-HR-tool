@@ -7,13 +7,14 @@ import { getEmployee } from '../api/employees'
 import { listUsers, updateUser } from '../api/users'
 import { EditEmployeeModal } from '../components/EditEmployeeModal'
 import { InviteUserModal } from '../components/InviteUserModal'
+import { LeaveOverridesPanel } from '../components/LeaveOverridesPanel'
 import { PageHeader } from '../components/PageHeader'
 import { PersonalInfoPanel } from '../components/PersonalInfoPanel'
 import { useAuth } from '../context/useAuth'
 import { formatActionLabel, formatRelativeTime } from '../lib/formatActivity'
 import { formatDate } from '../lib/formatDate'
 
-type Tab = 'overview' | 'personal'
+type Tab = 'overview' | 'personal' | 'leave'
 
 function Field({ label, value }: { label: string; value: string }) {
   return (
@@ -192,6 +193,26 @@ export default function EmployeeDetail() {
               Personal Info
             </button>
           )}
+          {canManage && (
+            <button
+              type="button"
+              onClick={() => setTab('leave')}
+              style={{
+                background: 'none',
+                border: 'none',
+                borderBottom: tab === 'leave' ? '2px solid var(--accent)' : '2px solid transparent',
+                color: tab === 'leave' ? 'var(--accent-dark)' : 'var(--text-secondary)',
+                fontWeight: 600,
+                fontSize: 14,
+                padding: '10px 4px',
+                marginLeft: 20,
+                marginBottom: -1,
+                cursor: 'pointer',
+              }}
+            >
+              Leave
+            </button>
+          )}
         </div>
 
         {tab === 'overview' && (
@@ -276,6 +297,12 @@ export default function EmployeeDetail() {
         {tab === 'personal' && canManage && (
           <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: 24, flexGrow: 1 }}>
             <PersonalInfoPanel employeeId={employee.id} />
+          </div>
+        )}
+
+        {tab === 'leave' && canManage && (
+          <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: 24, flexGrow: 1 }}>
+            <LeaveOverridesPanel employeeId={employee.id} />
           </div>
         )}
       </main>

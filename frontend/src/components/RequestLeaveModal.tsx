@@ -1,6 +1,7 @@
 import { useState, type CSSProperties, type FormEvent } from 'react'
-import { useMutation } from '@tanstack/react-query'
-import { createLeaveRequest, type LeaveType } from '../api/leaveRequests'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { createLeaveRequest } from '../api/leaveRequests'
+import { listLeaveTypes } from '../api/leaveTypes'
 import { getErrorMessage } from '../lib/getErrorMessage'
 import { Modal } from './Modal'
 
@@ -23,15 +24,24 @@ const inputStyle: CSSProperties = {
 }
 
 export function RequestLeaveModal({ onClose, onCreated }: Props) {
-  const [leaveType, setLeaveType] = useState<LeaveType>('vacation')
+  const leaveTypesQuery = useQuery({ queryKey: ['leave-types'], queryFn: listLeaveTypes })
+  const leaveTypes = leaveTypesQuery.data ?? []
+  const [leaveTypeId, setLeaveTypeId] = useState('')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [reason, setReason] = useState('')
   const [error, setError] = useState<string | null>(null)
 
+  const effectiveLeaveTypeId = leaveTypeId || leaveTypes[0]?.id || ''
+
   const mutation = useMutation({
     mutationFn: () =>
-      createLeaveRequest({ leave_type: leaveType, start_date: startDate, end_date: endDate, reason }),
+      createLeaveRequest({
+        leave_type_id: effectiveLeaveTypeId,
+        start_date: startDate,
+        end_date: endDate,
+        reason,
+      }),
     onSuccess: onCreated,
     onError: (err) =>
       setError(getErrorMessage(err, 'Could not submit the request — check the dates and try again.')),
@@ -49,10 +59,17 @@ export function RequestLeaveModal({ onClose, onCreated }: Props) {
         {error && <div className="badge warn">{error}</div>}
         <label style={labelStyle}>
           Type
-          <select value={leaveType} onChange={(e) => setLeaveType(e.target.value as LeaveType)} style={inputStyle}>
-            <option value="vacation">Vacation</option>
-            <option value="sick">Sick</option>
-            <option value="unpaid">Unpaid</option>
+          <select
+            required
+            value={effectiveLeaveTypeId}
+            onChange={(e) => setLeaveTypeId(e.target.value)}
+            style={inputStyle}
+          >
+            {leaveTypes.map((lt) => (
+              <option key={lt.id} value={lt.id}>
+                {lt.name}
+              </option>
+            ))}
           </select>
         </label>
         <label style={labelStyle}>
@@ -67,7 +84,12 @@ export function RequestLeaveModal({ onClose, onCreated }: Props) {
           Reason
           <input required value={reason} onChange={(e) => setReason(e.target.value)} style={inputStyle} />
         </label>
-        <button type="submit" className="btn-primary" disabled={mutation.isPending} style={{ justifyContent: 'center', marginTop: 8 }}>
+        <button
+          type="submit"
+          className="btn-primary"
+          disabled={mutation.isPending || !effectiveLeaveTypeId}
+          style={{ justifyContent: 'center', marginTop: 8 }}
+        >
           {mutation.isPending ? 'Submitting…' : 'Submit Request'}
         </button>
       </form>

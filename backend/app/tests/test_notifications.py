@@ -1,4 +1,4 @@
-from app.tests.conftest import bootstrap_org
+from app.tests.conftest import bootstrap_org, get_leave_type_id
 from app.tests.test_attendance import _create_employee_for_admin
 
 
@@ -37,13 +37,15 @@ async def test_leave_submission_notifies_managers_but_not_the_submitter(client):
 
     worker = await _create_linked_worker(client, admin_headers)
     worker_headers = _auth_header(worker["tokens"]["access_token"])
+    vacation_id = await get_leave_type_id(client, admin_headers, "Vacation")
+    sick_id = await get_leave_type_id(client, admin_headers, "Sick")
 
     # The admin submitting their own request shouldn't notify themselves.
     await client.post(
         "/api/v1/leave-requests",
         headers=admin_headers,
         json={
-            "leave_type": "vacation",
+            "leave_type_id": vacation_id,
             "start_date": "2026-10-05",
             "end_date": "2026-10-09",
             "reason": "Trip",
@@ -57,7 +59,7 @@ async def test_leave_submission_notifies_managers_but_not_the_submitter(client):
         "/api/v1/leave-requests",
         headers=worker_headers,
         json={
-            "leave_type": "sick",
+            "leave_type_id": sick_id,
             "start_date": "2026-10-10",
             "end_date": "2026-10-10",
             "reason": "Flu",
@@ -72,7 +74,7 @@ async def test_leave_submission_notifies_managers_but_not_the_submitter(client):
 
     admin_list = await client.get("/api/v1/notifications", headers=admin_headers)
     assert "Jamie Worker" in admin_list.json()[0]["message"]
-    assert "sick" in admin_list.json()[0]["message"]
+    assert "Sick" in admin_list.json()[0]["message"]
 
     # The worker themselves shouldn't be notified about their own submission.
     worker_unread = await client.get("/api/v1/notifications/unread-count", headers=worker_headers)
@@ -85,12 +87,13 @@ async def test_leave_decision_notifies_the_employee(client):
 
     worker = await _create_linked_worker(client, admin_headers)
     worker_headers = _auth_header(worker["tokens"]["access_token"])
+    vacation_id = await get_leave_type_id(client, admin_headers, "Vacation")
 
     create_resp = await client.post(
         "/api/v1/leave-requests",
         headers=worker_headers,
         json={
-            "leave_type": "vacation",
+            "leave_type_id": vacation_id,
             "start_date": "2026-10-05",
             "end_date": "2026-10-09",
             "reason": "Trip",
@@ -142,12 +145,13 @@ async def test_mark_read_and_mark_all_read(client):
 
     worker = await _create_linked_worker(client, admin_headers)
     worker_headers = _auth_header(worker["tokens"]["access_token"])
+    vacation_id = await get_leave_type_id(client, admin_headers, "Vacation")
 
     await client.post(
         "/api/v1/leave-requests",
         headers=worker_headers,
         json={
-            "leave_type": "vacation",
+            "leave_type_id": vacation_id,
             "start_date": "2026-10-05",
             "end_date": "2026-10-09",
             "reason": "Trip",
@@ -185,12 +189,13 @@ async def test_cannot_mark_someone_elses_notification_as_read(client):
 
     worker = await _create_linked_worker(client, admin_headers)
     worker_headers = _auth_header(worker["tokens"]["access_token"])
+    vacation_id = await get_leave_type_id(client, admin_headers, "Vacation")
 
     await client.post(
         "/api/v1/leave-requests",
         headers=worker_headers,
         json={
-            "leave_type": "vacation",
+            "leave_type_id": vacation_id,
             "start_date": "2026-10-05",
             "end_date": "2026-10-09",
             "reason": "Trip",

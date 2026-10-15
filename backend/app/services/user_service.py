@@ -80,11 +80,11 @@ async def create_user(
     await db.commit()
     await db.refresh(user)
 
-    email_service.send_temporary_password_email(
-        to_email=data.email, temporary_password=temporary_password
+    await email_service.send_temporary_password_email(
+        db, org_id=org_id, to_email=data.email, temporary_password=temporary_password
     )
-    email_service.send_verification_email(
-        to_email=data.email, verification_token=verification_token
+    await email_service.send_verification_email(
+        db, org_id=org_id, to_email=data.email, verification_token=verification_token
     )
 
     return user, temporary_password

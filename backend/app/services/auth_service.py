@@ -15,6 +15,7 @@ from app.core.security import (
     hash_token,
     verify_password,
 )
+from app.models.leave_type_config import LeaveTypeConfig
 from app.models.organization import Organization
 from app.models.user import User, UserRole
 from app.schemas.auth import BootstrapRequest, TokenResponse
@@ -67,6 +68,17 @@ async def bootstrap_organization(db: AsyncSession, req: BootstrapRequest) -> Tok
     db.add(org)
     await db.flush()  # populate org.id before it's referenced below
 
+    # Sensible starting leave types so a new org isn't stuck with zero until
+    # an admin manually adds some — same numbers the old fixed vacation/sick
+    # fields used to default to.
+    db.add_all(
+        [
+            LeaveTypeConfig(org_id=org.id, name="Vacation", default_days_per_year=15),
+            LeaveTypeConfig(org_id=org.id, name="Sick", default_days_per_year=7),
+            LeaveTypeConfig(org_id=org.id, name="Unpaid", default_days_per_year=None),
+        ]
+    )
+
     admin = User(
         org_id=org.id,
         email=req.admin_email,
@@ -83,8 +95,8 @@ async def bootstrap_organization(db: AsyncSession, req: BootstrapRequest) -> Tok
     await db.commit()
     await db.refresh(admin)
 
-    email_service.send_verification_email(
-        to_email=admin.email, verification_token=verification_token
+    await email_service.send_verification_email(
+        db, org_id=org.id, to_email=admin.email, verification_token=verification_token
     )
 
     return _issue_token_pair(admin)
@@ -182,7 +194,9 @@ async def forgot_password(db: AsyncSession, *, org_slug: str, email: str) -> Non
     user.reset_token_expires_at = datetime.now(UTC) + RESET_TOKEN_EXPIRY
     await db.commit()
 
-    email_service.send_password_reset_email(to_email=user.email, reset_token=reset_token)
+    await email_service.send_password_reset_email(
+        db, org_id=org.id, to_email=user.email, reset_token=reset_token
+    )
 
 
 async def reset_password(db: AsyncSession, *, token: str, new_password: str) -> TokenResponse:
@@ -247,6 +261,6 @@ async def resend_verification(db: AsyncSession, *, user_id: uuid.UUID) -> None:
     user.email_verification_expires_at = datetime.now(UTC) + VERIFICATION_TOKEN_EXPIRY
     await db.commit()
 
-    email_service.send_verification_email(
-        to_email=user.email, verification_token=verification_token
+    await email_service.send_verification_email(
+        db, org_id=user.org_id, to_email=user.email, verification_token=verification_token
     )

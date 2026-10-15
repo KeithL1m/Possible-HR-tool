@@ -3,10 +3,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { listEmployees } from '../api/employees'
 import {
   approveLeaveRequest,
+  getMyLeaveBalance,
   listLeaveRequests,
   listMyLeaveRequests,
   rejectLeaveRequest,
 } from '../api/leaveRequests'
+import { listLeaveTypes } from '../api/leaveTypes'
 import { PageHeader } from '../components/PageHeader'
 import { RequestLeaveModal } from '../components/RequestLeaveModal'
 import { useAuth } from '../context/useAuth'
@@ -23,6 +25,8 @@ export default function Leave() {
   const [showRequestModal, setShowRequestModal] = useState(false)
 
   const myRequestsQuery = useQuery({ queryKey: ['leave-requests', 'me'], queryFn: listMyLeaveRequests })
+  const balanceQuery = useQuery({ queryKey: ['leave-balance', 'me'], queryFn: getMyLeaveBalance })
+  const leaveTypesQuery = useQuery({ queryKey: ['leave-types'], queryFn: listLeaveTypes })
   const teamRequestsQuery = useQuery({
     queryKey: ['leave-requests', 'org'],
     queryFn: () => listLeaveRequests(),
@@ -33,6 +37,8 @@ export default function Leave() {
   const myRequests = myRequestsQuery.data ?? []
   const teamRequests = teamRequestsQuery.data ?? []
   const employeeById = new Map((employeesQuery.data ?? []).map((e) => [e.id, e]))
+  const leaveTypeById = new Map((leaveTypesQuery.data ?? []).map((lt) => [lt.id, lt]))
+  const leaveTypeName = (id: string) => leaveTypeById.get(id)?.name ?? id
 
   const pendingCount = myRequests.filter((r) => r.status === 'pending').length
   const approvedCount = myRequests.filter((r) => r.status === 'approved').length
@@ -41,8 +47,19 @@ export default function Leave() {
   const decisionMutation = useMutation({
     mutationFn: ({ id, decision }: { id: string; decision: 'approve' | 'reject' }) =>
       decision === 'approve' ? approveLeaveRequest(id) : rejectLeaveRequest(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['leave-requests'] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['leave-requests'] })
+      queryClient.invalidateQueries({ queryKey: ['leave-balance'] })
+    },
   })
+
+  const balances = balanceQuery.data ?? []
+  // Unlimited types (allocated === null) have nothing numeric to show, so
+  // they're left out of the balance cards entirely — they're still fully
+  // selectable as a request type below, just not shown as a "balance."
+  const limitedBalances = balances.filter(
+    (b): b is typeof b & { allocated: number; available: number } => b.allocated !== null,
+  )
 
   return (
     <>
@@ -74,12 +91,33 @@ export default function Leave() {
           </div>
         </div>
 
-        <div style={{ border: '1px dashed var(--border)', borderRadius: 12, padding: '16px 20px', display: 'flex', alignItems: 'center', gap: 12, color: 'var(--text-secondary)', fontSize: 13 }}>
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-secondary)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-            <circle cx="12" cy="12" r="9" />
-            <path d="M12 16v-4M12 8h.01" />
-          </svg>
-          <span>Leave balances aren't tracked yet — approving a request is a judgment call based on your team's policy, not an automatic deduction.</span>
+        <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
+          {limitedBalances.map((balance) => (
+            <div
+              key={balance.leave_type_id}
+              style={{ flex: '1 1 200px', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 8 }}
+            >
+              <div style={{ fontSize: 12, fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--text-secondary)' }}>
+                {balance.leave_type_name} Days Left
+              </div>
+              <div style={{ fontFamily: 'var(--font-heading)', fontSize: 32, fontWeight: 700 }}>
+                {balance.available}
+              </div>
+              <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                of {balance.allocated} this year
+              </div>
+            </div>
+          ))}
+          {balances.length === 0 && !balanceQuery.isLoading && (
+            <div style={{ color: 'var(--text-secondary)', fontSize: 14 }}>
+              No leave types configured yet — ask an admin to add some on Settings.
+            </div>
+          )}
+          {balances.length > 0 && limitedBalances.length === 0 && !balanceQuery.isLoading && (
+            <div style={{ color: 'var(--text-secondary)', fontSize: 14 }}>
+              All configured leave types are unlimited — nothing to track here.
+            </div>
+          )}
         </div>
 
         <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, overflow: 'hidden' }}>
@@ -99,7 +137,7 @@ export default function Leave() {
             <tbody>
               {myRequests.map((req) => (
                 <tr key={req.id}>
-                  <td style={{ fontWeight: 600 }}>{titleCase(req.leave_type)}</td>
+                  <td style={{ fontWeight: 600 }}>{leaveTypeName(req.leave_type_id)}</td>
                   <td style={{ color: 'var(--text-secondary)' }}>{formatDate(req.start_date)}</td>
                   <td style={{ color: 'var(--text-secondary)' }}>{formatDate(req.end_date)}</td>
                   <td style={{ color: 'var(--text-secondary)' }}>{req.reason}</td>
@@ -143,7 +181,7 @@ export default function Leave() {
                   return (
                     <tr key={req.id}>
                       <td style={{ fontWeight: 600 }}>{employee ? `${employee.first_name} ${employee.last_name}` : req.employee_id}</td>
-                      <td style={{ color: 'var(--text-secondary)' }}>{titleCase(req.leave_type)}</td>
+                      <td style={{ color: 'var(--text-secondary)' }}>{leaveTypeName(req.leave_type_id)}</td>
                       <td style={{ color: 'var(--text-secondary)' }}>
                         {formatDate(req.start_date)} – {formatDate(req.end_date)}
                       </td>
@@ -198,6 +236,7 @@ export default function Leave() {
           onClose={() => setShowRequestModal(false)}
           onCreated={() => {
             queryClient.invalidateQueries({ queryKey: ['leave-requests'] })
+            queryClient.invalidateQueries({ queryKey: ['leave-balance'] })
             setShowRequestModal(false)
           }}
         />

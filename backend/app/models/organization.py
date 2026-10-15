@@ -15,6 +15,9 @@ class Organization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     overtime_threshold_hours: Mapped[int] = mapped_column(
         nullable=False, default=40, server_default="40"
     )
+    # Leave allotments used to live here as two fixed fields (vacation/sick)
+    # — moved to LeaveTypeConfig.default_days_per_year so orgs can define
+    # their own leave types instead of a hardcoded pair.
     # "Proof of life" for the forgotten-clockout sweep — not audit-logged,
     # since that job runs every 6 hours and would drown out real activity.
     last_swept_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

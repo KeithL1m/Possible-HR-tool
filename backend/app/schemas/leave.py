@@ -3,11 +3,11 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from app.models.leave_request import LeaveRequestStatus, LeaveType
+from app.models.leave_request import LeaveRequestStatus
 
 
 class LeaveRequestCreate(BaseModel):
-    leave_type: LeaveType
+    leave_type_id: uuid.UUID
     start_date: date
     end_date: date
     reason: str
@@ -24,10 +24,19 @@ class LeaveRequestRead(BaseModel):
 
     id: uuid.UUID
     employee_id: uuid.UUID
-    leave_type: LeaveType
+    leave_type_id: uuid.UUID
     start_date: date
     end_date: date
     reason: str
     status: LeaveRequestStatus
     decided_by: uuid.UUID | None
     decided_at: datetime | None
+
+
+class LeaveBalanceRead(BaseModel):
+    leave_type_id: uuid.UUID
+    leave_type_name: str
+    # None for an unlimited leave type — nothing to allocate or run out of.
+    allocated: int | None
+    used: int
+    available: int | None

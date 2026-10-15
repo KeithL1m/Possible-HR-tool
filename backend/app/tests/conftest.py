@@ -41,3 +41,12 @@ async def bootstrap_org(client: AsyncClient) -> dict:
     resp = await client.post("/api/v1/auth/bootstrap", json=BOOTSTRAP_PAYLOAD)
     assert resp.status_code == 200, resp.text
     return resp.json()
+
+
+async def get_leave_type_id(client: AsyncClient, headers: dict, name: str) -> str:
+    """bootstrap_org auto-seeds Vacation/Sick/Unpaid for the new org — tests
+    look up the id for whichever one they need rather than hardcoding one."""
+    resp = await client.get("/api/v1/leave-types", headers=headers)
+    assert resp.status_code == 200, resp.text
+    leave_type = next(lt for lt in resp.json() if lt["name"] == name)
+    return leave_type["id"]

@@ -1,8 +1,15 @@
 import { useState, type CSSProperties, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Navigate } from 'react-router-dom'
+import { Link, Navigate } from 'react-router-dom'
 import { listNeedsReviewEntries, triggerSweepNow } from '../api/attendance'
 import { listEmployees } from '../api/employees'
+import {
+  createLeaveType,
+  deleteLeaveType,
+  listLeaveTypes,
+  updateLeaveType,
+  type LeaveTypeConfig,
+} from '../api/leaveTypes'
 import { getMyOrganization, updateMyOrganization, type Organization } from '../api/organizations'
 import { PageHeader } from '../components/PageHeader'
 import { useAuth } from '../context/useAuth'
@@ -35,7 +42,10 @@ function OrganizationSettingsForm({ organization }: { organization: Organization
 
   const mutation = useMutation({
     mutationFn: () =>
-      updateMyOrganization({ name, overtime_threshold_hours: Number(overtimeThresholdHours) }),
+      updateMyOrganization({
+        name,
+        overtime_threshold_hours: Number(overtimeThresholdHours),
+      }),
     onSuccess: (updated) => {
       queryClient.setQueryData(['organization'], updated)
       setSaved(true)
@@ -110,6 +120,192 @@ function OrganizationSettingsForm({ organization }: { organization: Organization
           </button>
         </div>
       </form>
+    </div>
+  )
+}
+
+function LeaveTypeRow({ leaveType }: { leaveType: LeaveTypeConfig }) {
+  const queryClient = useQueryClient()
+  const [name, setName] = useState(leaveType.name)
+  const [unlimited, setUnlimited] = useState(leaveType.default_days_per_year === null)
+  const [daysPerYear, setDaysPerYear] = useState(
+    leaveType.default_days_per_year === null ? '' : String(leaveType.default_days_per_year),
+  )
+  const [error, setError] = useState<string | null>(null)
+
+  const saveMutation = useMutation({
+    mutationFn: () =>
+      updateLeaveType(leaveType.id, {
+        name,
+        default_days_per_year: unlimited ? null : Number(daysPerYear),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['leave-types'] }),
+    onError: (err) => setError(getErrorMessage(err, 'Could not save this leave type.')),
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: () => deleteLeaveType(leaveType.id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['leave-types'] }),
+    onError: (err) =>
+      setError(getErrorMessage(err, 'Could not delete this leave type — it may be in use.')),
+  })
+
+  return (
+    <tr>
+      <td>
+        <input value={name} onChange={(e) => setName(e.target.value)} style={{ ...inputStyle, width: 180, margin: 0 }} />
+      </td>
+      <td>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+          <input
+            type="checkbox"
+            checked={unlimited}
+            onChange={(e) => setUnlimited(e.target.checked)}
+          />
+          Unlimited
+        </label>
+      </td>
+      <td>
+        {!unlimited && (
+          <input
+            type="number"
+            min={0}
+            max={365}
+            value={daysPerYear}
+            onChange={(e) => setDaysPerYear(e.target.value)}
+            style={{ ...inputStyle, width: 90, margin: 0 }}
+          />
+        )}
+      </td>
+      <td style={{ textAlign: 'right' }}>
+        <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            className="ghost-btn"
+            style={{ padding: '4px 10px', fontSize: 12 }}
+            disabled={saveMutation.isPending}
+            onClick={() => {
+              setError(null)
+              saveMutation.mutate()
+            }}
+          >
+            Save
+          </button>
+          <button
+            type="button"
+            className="ghost-btn"
+            style={{ padding: '4px 10px', fontSize: 12 }}
+            disabled={deleteMutation.isPending}
+            onClick={() => {
+              setError(null)
+              deleteMutation.mutate()
+            }}
+          >
+            Delete
+          </button>
+        </div>
+        {error && <div style={{ fontSize: 11, color: 'var(--warn-text)', marginTop: 4 }}>{error}</div>}
+      </td>
+    </tr>
+  )
+}
+
+function AddLeaveTypeRow() {
+  const queryClient = useQueryClient()
+  const [name, setName] = useState('')
+  const [unlimited, setUnlimited] = useState(false)
+  const [daysPerYear, setDaysPerYear] = useState('')
+  const [error, setError] = useState<string | null>(null)
+
+  const mutation = useMutation({
+    mutationFn: () =>
+      createLeaveType({ name, default_days_per_year: unlimited ? null : Number(daysPerYear) }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['leave-types'] })
+      setName('')
+      setUnlimited(false)
+      setDaysPerYear('')
+    },
+    onError: (err) => setError(getErrorMessage(err, 'Could not add this leave type.')),
+  })
+
+  return (
+    <tr>
+      <td>
+        <input
+          placeholder="e.g. Marriage Leave"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          style={{ ...inputStyle, width: 180, margin: 0 }}
+        />
+      </td>
+      <td>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+          <input type="checkbox" checked={unlimited} onChange={(e) => setUnlimited(e.target.checked)} />
+          Unlimited
+        </label>
+      </td>
+      <td>
+        {!unlimited && (
+          <input
+            type="number"
+            min={0}
+            max={365}
+            value={daysPerYear}
+            onChange={(e) => setDaysPerYear(e.target.value)}
+            style={{ ...inputStyle, width: 90, margin: 0 }}
+          />
+        )}
+      </td>
+      <td style={{ textAlign: 'right' }}>
+        <button
+          type="button"
+          className="btn-primary"
+          style={{ padding: '6px 14px', fontSize: 12 }}
+          disabled={mutation.isPending || !name || (!unlimited && !daysPerYear)}
+          onClick={() => {
+            setError(null)
+            mutation.mutate()
+          }}
+        >
+          Add
+        </button>
+        {error && <div style={{ fontSize: 11, color: 'var(--warn-text)', marginTop: 4 }}>{error}</div>}
+      </td>
+    </tr>
+  )
+}
+
+function LeaveTypesManager() {
+  const leaveTypesQuery = useQuery({ queryKey: ['leave-types'], queryFn: listLeaveTypes })
+  const leaveTypes = leaveTypesQuery.data ?? []
+
+  return (
+    <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px' }}>
+      <h2 style={{ fontSize: 15 }}>Leave Types</h2>
+      <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4, marginBottom: 18 }}>
+        Define whatever leave categories apply to your workspace — leave policy varies a lot by
+        country, so there's no fixed set. Each type gets a flat annual allotment (reset every
+        January 1st, no carryover) unless marked unlimited. An individual employee's number can be
+        overridden on their Employee Detail page.
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Unlimited</th>
+            <th>Days / Year</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {leaveTypes.map((lt) => (
+            <LeaveTypeRow key={lt.id} leaveType={lt} />
+          ))}
+          <AddLeaveTypeRow />
+        </tbody>
+      </table>
     </div>
   )
 }
@@ -234,7 +430,19 @@ export default function Settings() {
         {orgQuery.data && (
           <>
             <OrganizationSettingsForm organization={orgQuery.data} />
+            <LeaveTypesManager />
             <AttendanceSweepStatus organization={orgQuery.data} />
+
+            <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px' }}>
+              <h2 style={{ fontSize: 15 }}>Dev Mailbox</h2>
+              <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4, marginBottom: 14 }}>
+                No real email provider is wired up yet — view every simulated password reset,
+                verification, and welcome email here instead of checking server logs.
+              </div>
+              <Link to="/dev-mailbox" className="ghost-btn" style={{ display: 'inline-block', textDecoration: 'none' }}>
+                Open Dev Mailbox
+              </Link>
+            </div>
           </>
         )}
       </main>

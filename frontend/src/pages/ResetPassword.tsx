@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type FormEvent } from 'react'
+import { useEffect, useState, type CSSProperties, type FormEvent } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/useAuth'
 import { getErrorMessage } from '../lib/getErrorMessage'
@@ -24,6 +24,13 @@ export default function ResetPassword() {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [succeeded, setSucceeded] = useState(false)
+
+  useEffect(() => {
+    if (!succeeded) return
+    const timer = setTimeout(() => navigate('/dashboard'), 1500)
+    return () => clearTimeout(timer)
+  }, [succeeded, navigate])
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -37,12 +44,40 @@ export default function ResetPassword() {
     setSubmitting(true)
     try {
       await resetPassword(token, newPassword)
-      navigate('/dashboard')
+      setSucceeded(true)
     } catch (err) {
       setError(getErrorMessage(err, 'This reset link is invalid or has expired — request a new one.'))
     } finally {
       setSubmitting(false)
     }
+  }
+
+  if (succeeded) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
+        <div
+          style={{
+            background: 'var(--surface)',
+            border: '1px solid var(--border)',
+            borderRadius: 16,
+            padding: '40px 36px',
+            width: 380,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 12,
+            textAlign: 'center',
+            boxSizing: 'border-box',
+          }}
+        >
+          <div className="badge success">Password reset</div>
+          <h1 style={{ fontSize: 19 }}>You're all set</h1>
+          <p style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
+            Your password has been changed and you're signed in. Taking you to your dashboard…
+          </p>
+        </div>
+      </div>
+    )
   }
 
   return (

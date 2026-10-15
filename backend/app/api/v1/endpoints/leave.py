@@ -8,7 +8,7 @@ from app.core.deps import get_current_employee, get_current_org_id, require_role
 from app.models.employee import Employee
 from app.models.leave_request import LeaveRequestStatus
 from app.models.user import User, UserRole
-from app.schemas.leave import LeaveRequestCreate, LeaveRequestRead
+from app.schemas.leave import LeaveBalanceRead, LeaveRequestCreate, LeaveRequestRead
 from app.services import leave_service
 
 router = APIRouter()
@@ -33,6 +33,15 @@ async def list_my_leave_requests(
     db: AsyncSession = Depends(get_db),
 ) -> list[LeaveRequestRead]:
     return await leave_service.list_requests(db, org_id=org_id, employee_id=employee.id)
+
+
+@router.get("/me/balance", response_model=list[LeaveBalanceRead])
+async def my_leave_balance(
+    org_id: uuid.UUID = Depends(get_current_org_id),
+    employee: Employee = Depends(get_current_employee),
+    db: AsyncSession = Depends(get_db),
+) -> list[LeaveBalanceRead]:
+    return await leave_service.get_all_balances(db, org_id=org_id, employee_id=employee.id)
 
 
 @router.get("", response_model=list[LeaveRequestRead])

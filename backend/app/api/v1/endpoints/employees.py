@@ -13,7 +13,8 @@ from app.schemas.employee import (
     EmployeeRead,
     EmployeeUpdate,
 )
-from app.services import employee_service
+from app.schemas.leave_type import LeaveTypeOverrideRead, LeaveTypeOverrideSet
+from app.services import employee_service, leave_type_service
 
 router = APIRouter()
 
@@ -86,4 +87,43 @@ async def update_employee_personal_info(
 ) -> EmployeePersonalInfoRead:
     return await employee_service.update_personal_info(
         db, org_id=org_id, actor_user_id=current_user.id, employee_id=employee_id, data=data
+    )
+
+
+@router.get("/{employee_id}/leave-overrides", response_model=list[LeaveTypeOverrideRead])
+async def list_employee_leave_overrides(
+    employee_id: uuid.UUID,
+    org_id: uuid.UUID = Depends(get_current_org_id),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(write_roles),
+) -> list[LeaveTypeOverrideRead]:
+    return await leave_type_service.list_employee_overrides(
+        db, org_id=org_id, employee_id=employee_id
+    )
+
+
+@router.put("/{employee_id}/leave-overrides/{leave_type_id}", status_code=204)
+async def set_employee_leave_override(
+    employee_id: uuid.UUID,
+    leave_type_id: uuid.UUID,
+    data: LeaveTypeOverrideSet,
+    org_id: uuid.UUID = Depends(get_current_org_id),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(write_roles),
+) -> None:
+    await leave_type_service.set_employee_override(
+        db, org_id=org_id, employee_id=employee_id, leave_type_id=leave_type_id, data=data
+    )
+
+
+@router.delete("/{employee_id}/leave-overrides/{leave_type_id}", status_code=204)
+async def clear_employee_leave_override(
+    employee_id: uuid.UUID,
+    leave_type_id: uuid.UUID,
+    org_id: uuid.UUID = Depends(get_current_org_id),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(write_roles),
+) -> None:
+    await leave_type_service.clear_employee_override(
+        db, org_id=org_id, employee_id=employee_id, leave_type_id=leave_type_id
     )
