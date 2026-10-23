@@ -8,7 +8,11 @@ from app.services import attendance_service
 
 logger = logging.getLogger("app.scheduler")
 
-scheduler = AsyncIOScheduler()
+# Explicit UTC, matching every other datetime in this app — also sidesteps
+# apscheduler/tzlocal auto-detecting the local OS timezone, which crashes on
+# Windows when the system's tzdata can't be resolved to an IANA zoneinfo key
+# (hit this for real: ZoneInfoNotFoundError on 'British Columbia Standard Time').
+scheduler = AsyncIOScheduler(timezone="UTC")
 
 
 async def _run_forgotten_clockout_sweep() -> None:
@@ -19,9 +23,12 @@ async def _run_forgotten_clockout_sweep() -> None:
 
 
 def start() -> None:
+    # IntervalTrigger does its own independent local-timezone lookup if not
+    # given one explicitly, regardless of the scheduler's own timezone — hit
+    # the same Windows tzlocal crash here too, so pin it here as well.
     scheduler.add_job(
         _run_forgotten_clockout_sweep,
-        trigger=IntervalTrigger(hours=6),
+        trigger=IntervalTrigger(hours=6, timezone="UTC"),
         id="forgotten_clockout_sweep",
     )
     scheduler.start()
