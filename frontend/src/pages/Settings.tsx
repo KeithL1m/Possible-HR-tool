@@ -183,7 +183,7 @@ function LeaveTypeRow({ leaveType }: { leaveType: LeaveTypeConfig }) {
             type="button"
             className="ghost-btn"
             style={{ padding: '4px 10px', fontSize: 12 }}
-            disabled={saveMutation.isPending}
+            disabled={saveMutation.isPending || !name || (!unlimited && !daysPerYear)}
             onClick={() => {
               setError(null)
               saveMutation.mutate()

@@ -23,6 +23,7 @@ from app.services import email_service
 
 RESET_TOKEN_EXPIRY = timedelta(hours=1)
 VERIFICATION_TOKEN_EXPIRY = timedelta(hours=1)
+LOCKOUT_DURATION = timedelta(minutes=settings.login_lockout_duration_minutes)
 
 
 def _is_expired(expires_at: datetime) -> bool:
@@ -44,6 +45,7 @@ def _issue_token_pair(user: User) -> TokenResponse:
             token_type=TokenType.ACCESS,
             must_change_password=user.must_change_password,
             email_verified=user.email_verified,
+            token_version=user.token_version,
         ),
         refresh_token=create_token(
             user_id=user.id,
@@ -52,6 +54,7 @@ def _issue_token_pair(user: User) -> TokenResponse:
             token_type=TokenType.REFRESH,
             must_change_password=user.must_change_password,
             email_verified=user.email_verified,
+            token_version=user.token_version,
         ),
     )
 
@@ -108,6 +111,10 @@ async def authenticate_user(
     unauthorized = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
     )
+    locked = HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail="Too many failed attempts. Please try again later.",
+    )
 
     org_result = await db.execute(select(Organization).where(Organization.slug == org_slug))
     org = org_result.scalar_one_or_none()
@@ -116,8 +123,28 @@ async def authenticate_user(
 
     user_result = await db.execute(select(User).where(User.org_id == org.id, User.email == email))
     user = user_result.scalar_one_or_none()
-    if user is None or not user.is_active or not verify_password(password, user.hashed_password):
+    if user is None or not user.is_active:
         raise unauthorized
+
+    if user.locked_until is not None:
+        if _is_expired(user.locked_until):
+            # Lockout window passed — give them a clean slate rather than
+            # instantly re-locking on the next slip.
+            user.failed_login_attempts = 0
+            user.locked_until = None
+        else:
+            raise locked
+
+    if not verify_password(password, user.hashed_password):
+        user.failed_login_attempts += 1
+        if user.failed_login_attempts >= settings.login_lockout_threshold:
+            user.locked_until = datetime.now(UTC) + LOCKOUT_DURATION
+        await db.commit()
+        raise unauthorized
+
+    user.failed_login_attempts = 0
+    user.locked_until = None
+    await db.commit()
 
     return _issue_token_pair(user)
 
@@ -144,6 +171,10 @@ async def change_password(
 
     user.hashed_password = hash_password(new_password)
     user.must_change_password = False
+    # Changing your password is often a reaction to suspecting unauthorized
+    # access — revoke every other existing session as a matter of course,
+    # not just this one. The tokens returned below carry the new version.
+    user.token_version += 1
     await db.commit()
     await db.refresh(user)
 
@@ -171,6 +202,8 @@ async def refresh_access_token(db: AsyncSession, refresh_token: str) -> TokenRes
     )
     user = user_result.scalar_one_or_none()
     if user is None or not user.is_active:
+        raise invalid
+    if claims.get("token_version", 0) != user.token_version:
         raise invalid
 
     return _issue_token_pair(user)
@@ -218,10 +251,23 @@ async def reset_password(db: AsyncSession, *, token: str, new_password: str) -> 
     user.must_change_password = False
     user.reset_token_hash = None
     user.reset_token_expires_at = None
+    # Same reasoning as change_password: a reset is often triggered by a
+    # compromised account, so revoke every other existing session too.
+    user.token_version += 1
     await db.commit()
     await db.refresh(user)
 
     return _issue_token_pair(user)
+
+
+async def logout_everywhere(db: AsyncSession, *, user_id: uuid.UUID) -> None:
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    user.token_version += 1
+    await db.commit()
 
 
 async def verify_email(db: AsyncSession, *, token: str) -> TokenResponse:

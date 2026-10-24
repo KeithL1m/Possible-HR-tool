@@ -1,8 +1,12 @@
 import logging
 import re
+from datetime import UTC, datetime, timedelta
 
 from jose import jwt as jose_jwt
+from sqlalchemy import select
 
+from app.core.database import AsyncSessionLocal
+from app.models.user import User
 from app.tests.conftest import BOOTSTRAP_PAYLOAD, bootstrap_org
 
 
@@ -288,3 +292,201 @@ async def test_resend_verification_sends_new_token_and_rejects_once_verified(cli
 async def test_resend_verification_requires_authentication(client):
     resp = await client.post("/api/v1/auth/resend-verification")
     assert resp.status_code in (401, 403)
+
+
+async def test_account_locks_after_repeated_wrong_passwords(client):
+    await bootstrap_org(client)
+
+    for _ in range(5):
+        resp = await client.post(
+            "/api/v1/auth/login",
+            json={"org_slug": "acme", "email": "admin@acme-corp.com", "password": "wrong"},
+        )
+        assert resp.status_code == 401
+
+    # the 6th attempt is now locked out, even with the correct password
+    locked_resp = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "org_slug": "acme",
+            "email": "admin@acme-corp.com",
+            "password": "correct-horse-battery-staple",
+        },
+    )
+    assert locked_resp.status_code == 429
+
+
+async def test_lockout_clears_after_window_passes(client):
+    await bootstrap_org(client)
+
+    for _ in range(5):
+        await client.post(
+            "/api/v1/auth/login",
+            json={"org_slug": "acme", "email": "admin@acme-corp.com", "password": "wrong"},
+        )
+
+    # simulate the lockout window having already passed
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(select(User).where(User.email == "admin@acme-corp.com"))
+        user = result.scalar_one()
+        user.locked_until = datetime.now(UTC) - timedelta(seconds=1)
+        await db.commit()
+
+    resp = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "org_slug": "acme",
+            "email": "admin@acme-corp.com",
+            "password": "correct-horse-battery-staple",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+
+
+async def test_successful_login_resets_failed_attempt_count(client):
+    await bootstrap_org(client)
+
+    for _ in range(3):
+        await client.post(
+            "/api/v1/auth/login",
+            json={"org_slug": "acme", "email": "admin@acme-corp.com", "password": "wrong"},
+        )
+
+    good_resp = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "org_slug": "acme",
+            "email": "admin@acme-corp.com",
+            "password": "correct-horse-battery-staple",
+        },
+    )
+    assert good_resp.status_code == 200
+
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(select(User).where(User.email == "admin@acme-corp.com"))
+        user = result.scalar_one()
+        assert user.failed_login_attempts == 0
+        assert user.locked_until is None
+
+
+async def test_login_rate_limited_per_ip_after_threshold(client):
+    # Distinct nonexistent emails each time, so this isolates the per-IP
+    # throttle from the separate per-account lockout tested above.
+    await bootstrap_org(client)
+
+    for i in range(10):
+        resp = await client.post(
+            "/api/v1/auth/login",
+            json={"org_slug": "acme", "email": f"nobody-{i}@acme-corp.com", "password": "wrong"},
+        )
+        assert resp.status_code == 401
+
+    resp = await client.post(
+        "/api/v1/auth/login",
+        json={"org_slug": "acme", "email": "nobody-11@acme-corp.com", "password": "wrong"},
+    )
+    assert resp.status_code == 429
+
+
+async def test_logout_everywhere_revokes_existing_access_and_refresh_tokens(client):
+    tokens = await bootstrap_org(client)
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+
+    logout_resp = await client.post("/api/v1/auth/logout-everywhere", headers=headers)
+    assert logout_resp.status_code == 204
+
+    # the just-used access token is now stale, even though it hasn't expired
+    stale_access_resp = await client.get("/api/v1/employees", headers=headers)
+    assert stale_access_resp.status_code == 401
+
+    # the old refresh token is stale too
+    stale_refresh_resp = await client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
+    )
+    assert stale_refresh_resp.status_code == 401
+
+
+async def test_logging_in_again_after_logout_everywhere_works(client):
+    tokens = await bootstrap_org(client)
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    await client.post("/api/v1/auth/logout-everywhere", headers=headers)
+
+    relogin = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "org_slug": "acme",
+            "email": "admin@acme-corp.com",
+            "password": "correct-horse-battery-staple",
+        },
+    )
+    assert relogin.status_code == 200, relogin.text
+    new_headers = {"Authorization": f"Bearer {relogin.json()['access_token']}"}
+    resp = await client.get("/api/v1/employees", headers=new_headers)
+    assert resp.status_code == 200
+
+
+async def test_logout_everywhere_requires_authentication(client):
+    resp = await client.post("/api/v1/auth/logout-everywhere")
+    assert resp.status_code in (401, 403)
+
+
+async def test_change_password_revokes_other_sessions(client):
+    tokens = await bootstrap_org(client)
+    old_headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+
+    change_resp = await client.post(
+        "/api/v1/auth/change-password",
+        headers=old_headers,
+        json={
+            "current_password": "correct-horse-battery-staple",
+            "new_password": "a-brand-new-password-123",
+        },
+    )
+    assert change_resp.status_code == 200, change_resp.text
+
+    # the token from before the password change no longer works
+    stale_resp = await client.get("/api/v1/employees", headers=old_headers)
+    assert stale_resp.status_code == 401
+
+    # but the freshly issued token from the change-password response does
+    new_headers = {"Authorization": f"Bearer {change_resp.json()['access_token']}"}
+    resp = await client.get("/api/v1/employees", headers=new_headers)
+    assert resp.status_code == 200
+
+
+async def test_reset_password_revokes_other_sessions(client, caplog):
+    tokens = await bootstrap_org(client)
+    old_headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+
+    with caplog.at_level(logging.INFO, logger="app.email"):
+        await client.post(
+            "/api/v1/auth/forgot-password",
+            json={"org_slug": "acme", "email": "admin@acme-corp.com"},
+        )
+    reset_token = _extract_token(caplog.text, "Reset token")
+
+    reset_resp = await client.post(
+        "/api/v1/auth/reset-password",
+        json={"token": reset_token, "new_password": "a-new-password-456"},
+    )
+    assert reset_resp.status_code == 200, reset_resp.text
+
+    stale_resp = await client.get("/api/v1/employees", headers=old_headers)
+    assert stale_resp.status_code == 401
+
+
+async def test_forgot_password_rate_limited_per_ip_after_threshold(client):
+    await bootstrap_org(client)
+
+    for _ in range(5):
+        resp = await client.post(
+            "/api/v1/auth/forgot-password",
+            json={"org_slug": "acme", "email": "admin@acme-corp.com"},
+        )
+        assert resp.status_code == 204
+
+    resp = await client.post(
+        "/api/v1/auth/forgot-password",
+        json={"org_slug": "acme", "email": "admin@acme-corp.com"},
+    )
+    assert resp.status_code == 429

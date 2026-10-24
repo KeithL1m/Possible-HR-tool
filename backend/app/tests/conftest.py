@@ -8,12 +8,14 @@ os.environ.setdefault("BOOTSTRAP_SETUP_TOKEN", "test-bootstrap-token")
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
+from app.core import rate_limit
 from app.core.database import Base, engine
 from app.main import app
 
 
 @pytest_asyncio.fixture(autouse=True)
 async def _fresh_schema():
+    rate_limit.reset()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     yield

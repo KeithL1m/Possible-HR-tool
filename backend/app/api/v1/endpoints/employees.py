@@ -4,7 +4,8 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.deps import get_current_org_id, get_current_user, require_role
+from app.core.deps import get_current_employee, get_current_org_id, get_current_user, require_role
+from app.models.employee import Employee
 from app.models.user import User, UserRole
 from app.schemas.employee import (
     EmployeeCreate,
@@ -28,6 +29,36 @@ async def list_employees(
     _user: User = Depends(get_current_user),
 ) -> list[EmployeeRead]:
     return await employee_service.list_employees(db, org_id=org_id)
+
+
+@router.get("/me", response_model=EmployeeRead)
+async def get_my_employee(employee: Employee = Depends(get_current_employee)) -> EmployeeRead:
+    return employee
+
+
+@router.get("/me/personal-info", response_model=EmployeePersonalInfoRead)
+async def get_my_personal_info(
+    employee: Employee = Depends(get_current_employee),
+    org_id: uuid.UUID = Depends(get_current_org_id),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> EmployeePersonalInfoRead:
+    return await employee_service.get_personal_info(
+        db, org_id=org_id, actor_user_id=current_user.id, employee_id=employee.id
+    )
+
+
+@router.patch("/me/personal-info", response_model=EmployeePersonalInfoRead)
+async def update_my_personal_info(
+    data: EmployeePersonalInfoUpdate,
+    employee: Employee = Depends(get_current_employee),
+    org_id: uuid.UUID = Depends(get_current_org_id),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> EmployeePersonalInfoRead:
+    return await employee_service.update_personal_info(
+        db, org_id=org_id, actor_user_id=current_user.id, employee_id=employee.id, data=data
+    )
 
 
 @router.get("/{employee_id}", response_model=EmployeeRead)

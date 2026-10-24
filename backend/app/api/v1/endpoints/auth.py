@@ -1,8 +1,10 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_current_user
+from app.core.rate_limit import rate_limit
 from app.models.user import User
 from app.schemas.auth import (
     BootstrapRequest,
@@ -19,13 +21,31 @@ from app.services import auth_service
 
 router = APIRouter()
 
+# Per-IP throttles, on top of the account-specific lockout in auth_service.
+# Separate buckets per endpoint so one doesn't eat into another's allowance.
+login_rate_limit = rate_limit(
+    "login",
+    max_requests=settings.login_rate_limit_max,
+    window_seconds=settings.login_rate_limit_window_minutes * 60,
+)
+forgot_password_rate_limit = rate_limit(
+    "forgot-password",
+    max_requests=settings.email_rate_limit_max,
+    window_seconds=settings.email_rate_limit_window_minutes * 60,
+)
+resend_verification_rate_limit = rate_limit(
+    "resend-verification",
+    max_requests=settings.email_rate_limit_max,
+    window_seconds=settings.email_rate_limit_window_minutes * 60,
+)
+
 
 @router.post("/bootstrap", response_model=TokenResponse)
 async def bootstrap(req: BootstrapRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
     return await auth_service.bootstrap_organization(db, req)
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post("/login", response_model=TokenResponse, dependencies=[Depends(login_rate_limit)])
 async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
     return await auth_service.authenticate_user(
         db, org_slug=req.org_slug, email=req.email, password=req.password
@@ -60,7 +80,9 @@ async def change_password(
     )
 
 
-@router.post("/forgot-password", status_code=204)
+@router.post(
+    "/forgot-password", status_code=204, dependencies=[Depends(forgot_password_rate_limit)]
+)
 async def forgot_password(req: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)) -> None:
     await auth_service.forgot_password(db, org_slug=req.org_slug, email=req.email)
 
@@ -79,7 +101,19 @@ async def verify_email(
     return await auth_service.verify_email(db, token=req.token)
 
 
-@router.post("/resend-verification", status_code=204)
+@router.post("/logout-everywhere", status_code=204)
+async def logout_everywhere(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    await auth_service.logout_everywhere(db, user_id=current_user.id)
+
+
+@router.post(
+    "/resend-verification",
+    status_code=204,
+    dependencies=[Depends(resend_verification_rate_limit)],
+)
 async def resend_verification(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),

@@ -26,3 +26,18 @@ export async function updateEmployeePersonalInfo(
   )
   return data
 }
+
+export async function getMyPersonalInfo(): Promise<EmployeePersonalInfo> {
+  const { data } = await apiClient.get<EmployeePersonalInfo>('/employees/me/personal-info')
+  return data
+}
+
+export async function updateMyPersonalInfo(
+  input: EmployeePersonalInfoInput,
+): Promise<EmployeePersonalInfo> {
+  const { data } = await apiClient.patch<EmployeePersonalInfo>(
+    '/employees/me/personal-info',
+    input,
+  )
+  return data
+}

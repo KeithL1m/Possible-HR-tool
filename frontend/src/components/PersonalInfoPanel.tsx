@@ -2,14 +2,23 @@ import { useState, type CSSProperties, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   getEmployeePersonalInfo,
+  getMyPersonalInfo,
   updateEmployeePersonalInfo,
+  updateMyPersonalInfo,
   type EmployeePersonalInfo,
+  type EmployeePersonalInfoInput,
 } from '../api/employeePersonalInfo'
 import { useStepUpAuth } from '../hooks/useStepUpAuth'
 import { formatDate } from '../lib/formatDate'
 
 interface Props {
   employeeId: string
+}
+
+interface ViewProps {
+  queryKey: unknown[]
+  queryFn: () => Promise<EmployeePersonalInfo>
+  mutationFn: (input: EmployeePersonalInfoInput) => Promise<EmployeePersonalInfo>
 }
 
 const labelStyle: CSSProperties = { fontSize: 13, fontWeight: 600 }
@@ -86,13 +95,10 @@ function PasswordGate({ onUnlocked }: { onUnlocked: () => void }) {
   )
 }
 
-function PersonalInfoView({ employeeId }: Props) {
+function PersonalInfoView({ queryKey, queryFn, mutationFn }: ViewProps) {
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState(false)
-  const infoQuery = useQuery({
-    queryKey: ['employee-personal-info', employeeId],
-    queryFn: () => getEmployeePersonalInfo(employeeId),
-  })
+  const infoQuery = useQuery({ queryKey, queryFn })
 
   const [form, setForm] = useState<EmployeePersonalInfo | null>(null)
 
@@ -102,9 +108,9 @@ function PersonalInfoView({ employeeId }: Props) {
   }
 
   const mutation = useMutation({
-    mutationFn: (input: EmployeePersonalInfo) => updateEmployeePersonalInfo(employeeId, input),
+    mutationFn,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['employee-personal-info', employeeId] })
+      queryClient.invalidateQueries({ queryKey })
       setEditing(false)
     },
   })
@@ -215,5 +221,24 @@ export function PersonalInfoPanel({ employeeId }: Props) {
     return <PasswordGate onUnlocked={() => forceRerender((n) => n + 1)} />
   }
 
-  return <PersonalInfoView employeeId={employeeId} />
+  return (
+    <PersonalInfoView
+      queryKey={['employee-personal-info', employeeId]}
+      queryFn={() => getEmployeePersonalInfo(employeeId)}
+      mutationFn={(input) => updateEmployeePersonalInfo(employeeId, input)}
+    />
+  )
+}
+
+// Self-service: an employee viewing/editing their own record. No password
+// re-check here — unlike the admin panel above, this isn't someone looking at
+// someone else's sensitive data, just a normal part of their own session.
+export function MyPersonalInfoPanel() {
+  return (
+    <PersonalInfoView
+      queryKey={['employee-personal-info', 'me']}
+      queryFn={getMyPersonalInfo}
+      mutationFn={updateMyPersonalInfo}
+    />
+  )
 }

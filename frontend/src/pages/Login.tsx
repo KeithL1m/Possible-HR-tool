@@ -1,4 +1,5 @@
 import { useState, type CSSProperties, type FormEvent } from 'react'
+import { isAxiosError } from 'axios'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/useAuth'
 
@@ -30,8 +31,12 @@ export default function Login() {
     try {
       await login(orgSlug, email, password)
       navigate('/dashboard')
-    } catch {
-      setError('Invalid organization, email, or password')
+    } catch (err) {
+      if (isAxiosError(err) && err.response?.status === 429) {
+        setError('Too many failed attempts. Please wait a few minutes and try again.')
+      } else {
+        setError('Invalid organization, email, or password')
+      }
     } finally {
       setSubmitting(false)
     }

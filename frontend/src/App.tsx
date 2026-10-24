@@ -16,6 +16,7 @@ import Attendance from './pages/Attendance'
 import Leave from './pages/Leave'
 import Settings from './pages/Settings'
 import DevMailbox from './pages/DevMailbox'
+import Profile from './pages/Profile'
 
 function App() {
   return (
@@ -36,6 +37,7 @@ function App() {
                 <Route path="/departments" element={<Departments />} />
                 <Route path="/attendance" element={<Attendance />} />
                 <Route path="/leave" element={<Leave />} />
+                <Route path="/profile" element={<Profile />} />
                 <Route path="/settings" element={<Settings />} />
                 <Route path="/dev-mailbox" element={<DevMailbox />} />
               </Route>

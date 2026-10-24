@@ -46,6 +46,8 @@ async def get_current_user(
     user = result.scalar_one_or_none()
     if user is None or not user.is_active:
         raise _unauthorized("User not found or inactive")
+    if claims.get("token_version", 0) != user.token_version:
+        raise _unauthorized("Session has been revoked")
     return user
 
 

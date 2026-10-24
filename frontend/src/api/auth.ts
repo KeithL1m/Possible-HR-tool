@@ -61,3 +61,10 @@ export async function verifyEmail(token: string): Promise<TokenResponse> {
 export async function resendVerification(): Promise<void> {
   await apiClient.post('/auth/resend-verification')
 }
+
+// Revokes every access/refresh token issued before now for the current
+// account, including the one used to make this call — the caller's own
+// session dies too, not just other devices'.
+export async function logoutEverywhere(): Promise<void> {
+  await apiClient.post('/auth/logout-everywhere')
+}

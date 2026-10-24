@@ -39,6 +39,7 @@ def create_token(
     token_type: TokenType,
     must_change_password: bool = False,
     email_verified: bool = False,
+    token_version: int = 0,
 ) -> str:
     now = datetime.now(UTC)
     if token_type is TokenType.ACCESS:
@@ -53,6 +54,7 @@ def create_token(
         "type": token_type.value,
         "must_change_password": must_change_password,
         "email_verified": email_verified,
+        "token_version": token_version,
         "iat": now,
         "exp": expire,
     }

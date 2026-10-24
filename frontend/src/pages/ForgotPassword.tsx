@@ -1,4 +1,5 @@
 import { useState, type CSSProperties, type FormEvent } from 'react'
+import { isAxiosError } from 'axios'
 import { Link } from 'react-router-dom'
 import { forgotPassword } from '../api/auth'
 
@@ -19,17 +20,27 @@ export default function ForgotPassword() {
   const [email, setEmail] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [submitted, setSubmitted] = useState(false)
+  const [rateLimited, setRateLimited] = useState(false)
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
     setSubmitting(true)
+    setRateLimited(false)
     try {
       await forgotPassword(orgSlug, email)
-    } finally {
       // The API never reveals whether the org/email exists, so the UI shows
       // the same confirmation either way.
-      setSubmitting(false)
       setSubmitted(true)
+    } catch (err) {
+      if (isAxiosError(err) && err.response?.status === 429) {
+        // Rate-limiting doesn't leak account existence either — it's a
+        // separate axis ("you're requesting too often"), safe to surface.
+        setRateLimited(true)
+      } else {
+        setSubmitted(true)
+      }
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -55,7 +66,11 @@ export default function ForgotPassword() {
           </p>
         </div>
 
-        {submitted ? (
+        {rateLimited ? (
+          <div className="badge warn" style={{ textAlign: 'center', width: '100%', boxSizing: 'border-box' }}>
+            Too many requests. Please wait a while and try again.
+          </div>
+        ) : submitted ? (
           <div className="badge success" style={{ textAlign: 'center', width: '100%', boxSizing: 'border-box' }}>
             If that account exists, a password reset link has been sent to it.
           </div>

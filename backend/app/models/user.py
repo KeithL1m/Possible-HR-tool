@@ -48,3 +48,14 @@ class User(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     email_verification_expires_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+    # Account lockout: counts consecutive wrong passwords, resets to 0 on a
+    # successful login. Once the threshold is hit, locked_until is set and
+    # login is rejected until it passes, regardless of which IP is trying.
+    failed_login_attempts: Mapped[int] = mapped_column(nullable=False, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Session revocation: embedded as a claim in every issued access/refresh
+    # token. Bumping this invalidates every token issued before the bump, all
+    # at once — a blunt "log out everywhere" switch, not per-device tracking.
+    token_version: Mapped[int] = mapped_column(nullable=False, default=0)

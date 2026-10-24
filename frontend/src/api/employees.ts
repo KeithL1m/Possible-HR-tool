@@ -38,6 +38,11 @@ export async function getEmployee(id: string): Promise<Employee> {
   return data
 }
 
+export async function getMyEmployee(): Promise<Employee> {
+  const { data } = await apiClient.get<Employee>('/employees/me')
+  return data
+}
+
 export async function createEmployee(input: EmployeeCreateInput): Promise<Employee> {
   const { data } = await apiClient.post<Employee>('/employees', input)
   return data
