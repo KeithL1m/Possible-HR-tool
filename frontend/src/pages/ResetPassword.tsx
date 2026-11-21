@@ -119,9 +119,12 @@ export default function ResetPassword() {
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             required
-            minLength={8}
+            minLength={12}
             style={inputStyle}
           />
+          <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 400, marginTop: 4 }}>
+            At least 12 characters.
+          </div>
         </label>
         <label style={{ fontSize: 13, fontWeight: 600 }}>
           Confirm New Password

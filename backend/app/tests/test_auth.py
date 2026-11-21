@@ -150,6 +150,40 @@ async def test_invited_user_must_change_password_until_they_do(client):
     assert old_password_login.status_code == 401
 
 
+async def test_bootstrap_rejects_too_short_admin_password(client):
+    short_payload = {**BOOTSTRAP_PAYLOAD, "admin_password": "short1234"}
+    resp = await client.post("/api/v1/auth/bootstrap", json=short_payload)
+    assert resp.status_code == 422
+
+
+async def test_change_password_rejects_too_short_new_password(client):
+    tokens = await bootstrap_org(client)
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    resp = await client.post(
+        "/api/v1/auth/change-password",
+        headers=headers,
+        json={"current_password": "correct-horse-battery-staple", "new_password": "short1234"},
+    )
+    assert resp.status_code == 422
+
+
+async def test_reset_password_rejects_too_short_new_password(client, caplog):
+    await bootstrap_org(client)
+
+    with caplog.at_level(logging.INFO, logger="app.email"):
+        await client.post(
+            "/api/v1/auth/forgot-password",
+            json={"org_slug": "acme", "email": "admin@acme-corp.com"},
+        )
+    reset_token = _extract_token(caplog.text, "Reset token")
+
+    resp = await client.post(
+        "/api/v1/auth/reset-password",
+        json={"token": reset_token, "new_password": "short1234"},
+    )
+    assert resp.status_code == 422
+
+
 async def test_change_password_rejects_wrong_current_password(client):
     tokens = await bootstrap_org(client)
     headers = {"Authorization": f"Bearer {tokens['access_token']}"}

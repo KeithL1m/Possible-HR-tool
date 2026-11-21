@@ -1,4 +1,12 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
+
+# Length-only policy (no required character classes) — current NIST SP
+# 800-63B-4 guidance favors length over composition rules, which tend to push
+# people toward predictable patterns rather than stronger passwords. Only
+# applies where a NEW password is being set; login/verify-password check an
+# existing password and must stay unrestricted so accounts created before
+# this rule existed aren't locked out of their own sessions.
+MIN_PASSWORD_LENGTH = 12
 
 
 class BootstrapRequest(BaseModel):
@@ -6,7 +14,7 @@ class BootstrapRequest(BaseModel):
     org_name: str
     org_slug: str
     admin_email: EmailStr
-    admin_password: str
+    admin_password: str = Field(min_length=MIN_PASSWORD_LENGTH)
 
 
 class LoginRequest(BaseModel):
@@ -25,7 +33,7 @@ class VerifyPasswordRequest(BaseModel):
 
 class ChangePasswordRequest(BaseModel):
     current_password: str
-    new_password: str
+    new_password: str = Field(min_length=MIN_PASSWORD_LENGTH)
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -35,7 +43,7 @@ class ForgotPasswordRequest(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     token: str
-    new_password: str
+    new_password: str = Field(min_length=MIN_PASSWORD_LENGTH)
 
 
 class VerifyEmailRequest(BaseModel):
