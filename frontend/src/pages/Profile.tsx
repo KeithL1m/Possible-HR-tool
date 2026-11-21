@@ -6,6 +6,7 @@ import { getMyEmployee } from '../api/employees'
 import { listDepartments } from '../api/departments'
 import { getMyLeaveBalance } from '../api/leaveRequests'
 import { LeaveBalanceCards } from '../components/LeaveBalanceCards'
+import { MfaSetupPanel } from '../components/MfaSetupPanel'
 import { Modal } from '../components/Modal'
 import { MyPersonalInfoPanel } from '../components/PersonalInfoPanel'
 import { PageHeader } from '../components/PageHeader'
@@ -37,14 +38,23 @@ function SecurityCard() {
   })
 
   return (
-    <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: 24 }}>
-      <h2 style={{ fontSize: 15, marginBottom: 6 }}>Security</h2>
-      <p style={{ color: 'var(--text-secondary)', fontSize: 13, marginBottom: 14 }}>
-        If you think your account may have been accessed somewhere you don't recognize, you can sign out of every device at once, including this one.
-      </p>
-      <button type="button" className="ghost-btn" onClick={() => setConfirming(true)}>
-        Log out of all devices
-      </button>
+    <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: 24, display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <h2 style={{ fontSize: 15 }}>Security</h2>
+
+      <div>
+        <h3 style={{ fontSize: 13, fontWeight: 600, marginBottom: 10 }}>Two-factor authentication</h3>
+        <MfaSetupPanel />
+      </div>
+
+      <div>
+        <h3 style={{ fontSize: 13, fontWeight: 600, marginBottom: 10 }}>Sessions</h3>
+        <p style={{ color: 'var(--text-secondary)', fontSize: 13, marginBottom: 14 }}>
+          If you think your account may have been accessed somewhere you don't recognize, you can sign out of every device at once, including this one.
+        </p>
+        <button type="button" className="ghost-btn" onClick={() => setConfirming(true)}>
+          Log out of all devices
+        </button>
+      </div>
 
       {confirming && (
         <Modal title="Log out everywhere?" onClose={() => setConfirming(false)}>

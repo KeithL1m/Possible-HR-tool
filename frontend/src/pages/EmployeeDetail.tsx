@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import { listAuditLogs } from '../api/auditLogs'
 import { listDepartments } from '../api/departments'
 import { getEmployee } from '../api/employees'
-import { listUsers, updateUser } from '../api/users'
+import { adminDisableMfa, listUsers, updateUser } from '../api/users'
 import { EditEmployeeModal } from '../components/EditEmployeeModal'
 import { InviteUserModal } from '../components/InviteUserModal'
 import { LeaveOverridesPanel } from '../components/LeaveOverridesPanel'
@@ -68,6 +68,11 @@ export default function EmployeeDetail() {
 
   const toggleActiveMutation = useMutation({
     mutationFn: () => updateUser(linkedUser!.id, { is_active: !linkedUser!.is_active }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['users'] }),
+  })
+
+  const disableMfaMutation = useMutation({
+    mutationFn: () => adminDisableMfa(linkedUser!.id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['users'] }),
   })
 
@@ -257,6 +262,30 @@ export default function EmployeeDetail() {
                     <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--text-secondary)' }}>Not linked</div>
                   )}
                 </div>
+                {employee.user_id && linkedUser && (
+                  <div>
+                    <div style={{ fontSize: 12, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.03em', marginBottom: 4 }}>
+                      Two-Factor Auth
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span className={`badge ${linkedUser.mfa_enabled ? 'success' : 'neutral'}`}>
+                        {linkedUser.mfa_enabled ? 'Enabled' : 'Not enabled'}
+                      </span>
+                      {isAdmin && linkedUser.mfa_enabled && (
+                        <button
+                          type="button"
+                          className="ghost-btn"
+                          style={{ padding: '2px 10px', fontSize: 12 }}
+                          disabled={disableMfaMutation.isPending}
+                          onClick={() => disableMfaMutation.mutate()}
+                          title="For when they've lost both their device and their recovery codes"
+                        >
+                          Disable
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
                 <Field label="Status" value={employee.status === 'active' ? 'Active' : 'Terminated'} />
               </div>
             </div>

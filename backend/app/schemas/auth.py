@@ -54,3 +54,16 @@ class TokenResponse(BaseModel):
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
+
+
+class LoginResponse(BaseModel):
+    """Either a real token pair (mfa_required=False) or, when the account
+    has MFA enabled, a short-lived challenge token the client must pass to
+    POST /auth/mfa/verify along with the user's code — no real tokens are
+    issued until that second step succeeds."""
+
+    mfa_required: bool = False
+    access_token: str | None = None
+    refresh_token: str | None = None
+    token_type: str = "bearer"
+    mfa_challenge_token: str | None = None

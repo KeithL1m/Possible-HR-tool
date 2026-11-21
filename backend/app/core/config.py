@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 14
+    mfa_challenge_expire_minutes: int = 5
 
     bootstrap_setup_token: str
 

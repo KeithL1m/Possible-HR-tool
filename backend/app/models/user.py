@@ -59,3 +59,14 @@ class User(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     # token. Bumping this invalidates every token issued before the bump, all
     # at once — a blunt "log out everywhere" switch, not per-device tracking.
     token_version: Mapped[int] = mapped_column(nullable=False, default=0)
+
+    # MFA (TOTP). mfa_secret is written/read through encode_mfa_secret()/
+    # decode_mfa_secret() in security.py rather than directly, even though
+    # those are currently a no-op pass-through — that seam is what lets
+    # encryption-at-rest be added later as a one-file change instead of
+    # hunting down every place the secret is touched. Set as soon as
+    # enrollment starts (before confirmation) so a half-finished enrollment
+    # doesn't need a separate "pending" table; mfa_enabled only flips True
+    # once the user proves they can generate a valid code.
+    mfa_enabled: Mapped[bool] = mapped_column(nullable=False, default=False)
+    mfa_secret: Mapped[str | None] = mapped_column(nullable=True)

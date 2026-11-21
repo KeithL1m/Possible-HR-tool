@@ -1,8 +1,10 @@
 import hashlib
+import secrets
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from uuid import UUID
 
+import pyotp
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 
@@ -14,6 +16,10 @@ pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")
 class TokenType(StrEnum):
     ACCESS = "access"
     REFRESH = "refresh"
+    # Issued after a correct password when MFA is enabled — proves the
+    # password step passed without granting any real access. Short-lived;
+    # only POST /auth/mfa/verify accepts it.
+    MFA_CHALLENGE = "mfa_challenge"
 
 
 def hash_password(password: str) -> str:
@@ -61,8 +67,56 @@ def create_token(
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
+def create_mfa_challenge_token(*, user_id: UUID, org_id: UUID) -> str:
+    """A narrow, short-lived ticket proving the password step of login
+    passed — carries none of the session claims a real access token does,
+    and get_current_claims already rejects anything whose `type` isn't
+    `access`, so this can never be used as a substitute for real auth."""
+    now = datetime.now(UTC)
+    payload = {
+        "sub": str(user_id),
+        "org_id": str(org_id),
+        "type": TokenType.MFA_CHALLENGE.value,
+        "iat": now,
+        "exp": now + timedelta(minutes=settings.mfa_challenge_expire_minutes),
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+
 def decode_token(token: str) -> dict:
     try:
         return jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
     except JWTError as exc:
         raise ValueError("Invalid or expired token") from exc
+
+
+# --- MFA (TOTP) ---------------------------------------------------------
+
+# mfa_secret is passed through these two functions everywhere it's written
+# or read, even though they're currently a no-op pass-through — swapping
+# them to real encryption (e.g. Fernet) later is then a one-file change
+# instead of hunting down every place the column is touched.
+def encode_mfa_secret(secret: str) -> str:
+    return secret
+
+
+def decode_mfa_secret(stored: str) -> str:
+    return stored
+
+
+def generate_totp_secret() -> str:
+    return pyotp.random_base32()
+
+
+def totp_provisioning_uri(secret: str, *, account_email: str) -> str:
+    return pyotp.TOTP(secret).provisioning_uri(name=account_email, issuer_name="HR Tool")
+
+
+def verify_totp_code(secret: str, code: str) -> bool:
+    # valid_window=1 tolerates the code from one 30s step before/after now,
+    # to absorb minor clock drift between the server and the user's device.
+    return pyotp.TOTP(secret).verify(code, valid_window=1)
+
+
+def generate_recovery_codes(count: int = 10) -> list[str]:
+    return [f"{secrets.token_hex(4)}-{secrets.token_hex(4)}" for _ in range(count)]

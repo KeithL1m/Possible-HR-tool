@@ -28,6 +28,7 @@ class UserRead(BaseModel):
     is_active: bool
     must_change_password: bool
     email_verified: bool
+    mfa_enabled: bool
     created_at: datetime
 
 

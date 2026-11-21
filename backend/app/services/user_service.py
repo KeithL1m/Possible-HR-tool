@@ -3,11 +3,12 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password, hash_token
 from app.models.employee import Employee
+from app.models.mfa_recovery_code import MfaRecoveryCode
 from app.models.user import User
 from app.schemas.user import UserCreate, UserUpdate
 from app.services import audit_service, email_service
@@ -113,6 +114,32 @@ async def update_user(
             entity_type="user",
             entity_id=user.id,
         )
+
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+async def admin_disable_mfa(
+    db: AsyncSession, *, org_id: uuid.UUID, actor_user_id: uuid.UUID, user_id: uuid.UUID
+) -> User:
+    """For the lost-device-and-lost-recovery-codes dead end — an admin can
+    force-disable MFA on someone else's account without needing their
+    password, unlike the self-service disable in auth_service."""
+    user = await _get_or_404(db, org_id=org_id, user_id=user_id)
+
+    user.mfa_enabled = False
+    user.mfa_secret = None
+    await db.execute(delete(MfaRecoveryCode).where(MfaRecoveryCode.user_id == user.id))
+
+    await audit_service.record(
+        db,
+        org_id=org_id,
+        actor_user_id=actor_user_id,
+        action="user.mfa_disabled_by_admin",
+        entity_type="user",
+        entity_id=user.id,
+    )
 
     await db.commit()
     await db.refresh(user)

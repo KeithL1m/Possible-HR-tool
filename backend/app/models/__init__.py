@@ -4,6 +4,7 @@ from app.models.employee import Employee
 from app.models.leave_request import LeaveRequest
 from app.models.leave_type_config import LeaveTypeConfig
 from app.models.leave_type_override import LeaveTypeOverride
+from app.models.mfa_recovery_code import MfaRecoveryCode
 from app.models.notification import Notification
 from app.models.organization import Organization
 from app.models.overtime_request import OvertimeRequest
@@ -18,6 +19,7 @@ __all__ = [
     "LeaveRequest",
     "LeaveTypeConfig",
     "LeaveTypeOverride",
+    "MfaRecoveryCode",
     "Notification",
     "Organization",
     "OvertimeRequest",

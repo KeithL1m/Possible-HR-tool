@@ -6,15 +6,37 @@ export interface TokenResponse {
   token_type: string
 }
 
+// Either a real token pair (mfa_required: false) or, when the account has
+// MFA enabled, a short-lived challenge token — the caller must still submit
+// a code to /auth/mfa/verify before a real session exists.
+export interface LoginResponse {
+  mfa_required: boolean
+  access_token: string | null
+  refresh_token: string | null
+  token_type: string
+  mfa_challenge_token: string | null
+}
+
 export async function login(
   orgSlug: string,
   email: string,
   password: string,
-): Promise<TokenResponse> {
-  const { data } = await apiClient.post<TokenResponse>('/auth/login', {
+): Promise<LoginResponse> {
+  const { data } = await apiClient.post<LoginResponse>('/auth/login', {
     org_slug: orgSlug,
     email,
     password,
+  })
+  return data
+}
+
+export async function verifyMfaLogin(
+  mfaChallengeToken: string,
+  code: string,
+): Promise<TokenResponse> {
+  const { data } = await apiClient.post<TokenResponse>('/auth/mfa/verify', {
+    mfa_challenge_token: mfaChallengeToken,
+    code,
   })
   return data
 }
@@ -43,8 +65,8 @@ export async function forgotPassword(orgSlug: string, email: string): Promise<vo
   await apiClient.post('/auth/forgot-password', { org_slug: orgSlug, email })
 }
 
-export async function resetPassword(token: string, newPassword: string): Promise<TokenResponse> {
-  const { data } = await apiClient.post<TokenResponse>('/auth/reset-password', {
+export async function resetPassword(token: string, newPassword: string): Promise<LoginResponse> {
+  const { data } = await apiClient.post<LoginResponse>('/auth/reset-password', {
     token,
     new_password: newPassword,
   })

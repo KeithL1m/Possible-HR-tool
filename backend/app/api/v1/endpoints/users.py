@@ -49,3 +49,15 @@ async def update_user(
     return await user_service.update_user(
         db, org_id=org_id, actor_user_id=current_user.id, user_id=user_id, data=data
     )
+
+
+@router.post("/{user_id}/mfa/disable", response_model=UserRead)
+async def admin_disable_mfa(
+    user_id: uuid.UUID,
+    org_id: uuid.UUID = Depends(get_current_org_id),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(admin_only),
+) -> UserRead:
+    return await user_service.admin_disable_mfa(
+        db, org_id=org_id, actor_user_id=current_user.id, user_id=user_id
+    )

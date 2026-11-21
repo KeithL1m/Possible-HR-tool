@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import { MfaChallengeForm } from '../components/MfaChallengeForm'
 import { useAuth } from '../context/useAuth'
 import { getErrorMessage } from '../lib/getErrorMessage'
 
@@ -25,6 +26,7 @@ export default function ResetPassword() {
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [succeeded, setSucceeded] = useState(false)
+  const [mfaChallengeToken, setMfaChallengeToken] = useState<string | null>(null)
 
   useEffect(() => {
     if (!succeeded) return
@@ -43,13 +45,30 @@ export default function ResetPassword() {
 
     setSubmitting(true)
     try {
-      await resetPassword(token, newPassword)
-      setSucceeded(true)
+      const result = await resetPassword(token, newPassword)
+      if (result.mfaRequired) {
+        setMfaChallengeToken(result.mfaChallengeToken)
+      } else {
+        setSucceeded(true)
+      }
     } catch (err) {
       setError(getErrorMessage(err, 'This reset link is invalid or has expired — request a new one.'))
     } finally {
       setSubmitting(false)
     }
+  }
+
+  if (mfaChallengeToken) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
+        <MfaChallengeForm
+          mfaChallengeToken={mfaChallengeToken}
+          onSuccess={() => setSucceeded(true)}
+          onCancel={() => setMfaChallengeToken(null)}
+          cancelLabel="Back"
+        />
+      </div>
+    )
   }
 
   if (succeeded) {

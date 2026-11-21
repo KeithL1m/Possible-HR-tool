@@ -1,6 +1,7 @@
 import { useState, type CSSProperties, type FormEvent } from 'react'
 import { isAxiosError } from 'axios'
 import { Link, useNavigate } from 'react-router-dom'
+import { MfaChallengeForm } from '../components/MfaChallengeForm'
 import { useAuth } from '../context/useAuth'
 
 const inputStyle: CSSProperties = {
@@ -23,14 +24,19 @@ export default function Login() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [mfaChallengeToken, setMfaChallengeToken] = useState<string | null>(null)
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
     setError(null)
     setSubmitting(true)
     try {
-      await login(orgSlug, email, password)
-      navigate('/dashboard')
+      const result = await login(orgSlug, email, password)
+      if (result.mfaRequired) {
+        setMfaChallengeToken(result.mfaChallengeToken)
+      } else {
+        navigate('/dashboard')
+      }
     } catch (err) {
       if (isAxiosError(err) && err.response?.status === 429) {
         setError('Too many failed attempts. Please wait a few minutes and try again.')
@@ -40,6 +46,18 @@ export default function Login() {
     } finally {
       setSubmitting(false)
     }
+  }
+
+  if (mfaChallengeToken) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
+        <MfaChallengeForm
+          mfaChallengeToken={mfaChallengeToken}
+          onSuccess={() => navigate('/dashboard')}
+          onCancel={() => setMfaChallengeToken(null)}
+        />
+      </div>
+    )
   }
 
   return (

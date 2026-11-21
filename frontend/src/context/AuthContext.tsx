@@ -4,9 +4,11 @@ import {
   login as loginRequest,
   resetPassword as resetPasswordRequest,
   verifyEmail as verifyEmailRequest,
+  verifyMfaLogin as verifyMfaLoginRequest,
+  type LoginResponse,
 } from '../api/auth'
 import { clearTokens, getAccessToken, setTokens } from '../api/tokenStorage'
-import { AuthContext } from './authContextInstance'
+import { AuthContext, type AuthStepResult } from './authContextInstance'
 
 interface JwtClaims {
   sub: string
@@ -36,8 +38,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return token ? decodeJwt(token) : null
   })
 
+  function applyLoginResponse(resp: LoginResponse): AuthStepResult {
+    if (resp.mfa_required) {
+      return { mfaRequired: true, mfaChallengeToken: resp.mfa_challenge_token as string }
+    }
+    setTokens(resp.access_token as string, resp.refresh_token as string)
+    setClaims(decodeJwt(resp.access_token as string))
+    return { mfaRequired: false }
+  }
+
   async function login(orgSlug: string, email: string, password: string) {
-    const tokens = await loginRequest(orgSlug, email, password)
+    const resp = await loginRequest(orgSlug, email, password)
+    return applyLoginResponse(resp)
+  }
+
+  async function completeMfaLogin(mfaChallengeToken: string, code: string) {
+    const tokens = await verifyMfaLoginRequest(mfaChallengeToken, code)
     setTokens(tokens.access_token, tokens.refresh_token)
     setClaims(decodeJwt(tokens.access_token))
   }
@@ -61,9 +77,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   async function resetPassword(token: string, newPassword: string) {
-    const tokens = await resetPasswordRequest(token, newPassword)
-    setTokens(tokens.access_token, tokens.refresh_token)
-    setClaims(decodeJwt(tokens.access_token))
+    const resp = await resetPasswordRequest(token, newPassword)
+    return applyLoginResponse(resp)
   }
 
   return (
@@ -76,6 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         mustChangePassword: claims?.must_change_password ?? false,
         emailVerified: claims?.email_verified ?? false,
         login,
+        completeMfaLogin,
         logout,
         changePassword,
         verifyEmail,
