@@ -18,9 +18,13 @@ const inputStyle: CSSProperties = {
 
 interface Props {
   mfaChallengeToken: string
-  onSuccess: () => void
+  onSuccess: (deviceTrustToken: string | null) => void
   onCancel: () => void
   cancelLabel?: string
+  // Omit on flows where there's no org/email in scope to key a stored
+  // device-trust token by (e.g. the reset-password page) — the checkbox
+  // simply won't be offered there, rather than silently doing nothing.
+  showRememberDevice?: boolean
 }
 
 export function MfaChallengeForm({
@@ -28,10 +32,12 @@ export function MfaChallengeForm({
   onSuccess,
   onCancel,
   cancelLabel = 'Back to sign in',
+  showRememberDevice = false,
 }: Props) {
   const { completeMfaLogin } = useAuth()
   const [code, setCode] = useState('')
   const [useRecoveryCode, setUseRecoveryCode] = useState(false)
+  const [rememberDevice, setRememberDevice] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
@@ -40,8 +46,8 @@ export function MfaChallengeForm({
     setError(null)
     setSubmitting(true)
     try {
-      await completeMfaLogin(mfaChallengeToken, code.trim())
-      onSuccess()
+      const deviceTrustToken = await completeMfaLogin(mfaChallengeToken, code.trim(), rememberDevice)
+      onSuccess(deviceTrustToken)
     } catch (err) {
       if (isAxiosError(err) && err.response?.status === 429) {
         setError('Too many failed attempts. Please wait a few minutes and try again.')
@@ -94,6 +100,17 @@ export function MfaChallengeForm({
           style={inputStyle}
         />
       </label>
+
+      {showRememberDevice && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text-secondary)' }}>
+          <input
+            type="checkbox"
+            checked={rememberDevice}
+            onChange={(e) => setRememberDevice(e.target.checked)}
+          />
+          Trust this device for 30 days
+        </label>
+      )}
 
       <button type="submit" disabled={submitting} className="btn-primary" style={{ justifyContent: 'center' }}>
         {submitting ? 'Verifying…' : 'Verify'}

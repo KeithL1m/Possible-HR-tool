@@ -10,6 +10,7 @@ from app.models.organization import Organization
 from app.models.overtime_request import OvertimeRequest
 from app.models.sent_email import SentEmail
 from app.models.time_entry import TimeEntry
+from app.models.trusted_device import TrustedDevice
 from app.models.user import User
 
 __all__ = [
@@ -25,5 +26,6 @@ __all__ = [
     "OvertimeRequest",
     "SentEmail",
     "TimeEntry",
+    "TrustedDevice",
     "User",
 ]

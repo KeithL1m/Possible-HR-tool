@@ -64,7 +64,11 @@ async def bootstrap(req: BootstrapRequest, db: AsyncSession = Depends(get_db)) -
 @router.post("/login", response_model=LoginResponse, dependencies=[Depends(login_rate_limit)])
 async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)) -> LoginResponse:
     return await auth_service.authenticate_user(
-        db, org_slug=req.org_slug, email=req.email, password=req.password
+        db,
+        org_slug=req.org_slug,
+        email=req.email,
+        password=req.password,
+        device_trust_token=req.device_trust_token,
     )
 
 
@@ -73,7 +77,10 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)) -> LoginR
 )
 async def verify_mfa(req: MfaVerifyRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
     return await auth_service.verify_mfa_and_login(
-        db, challenge_token=req.mfa_challenge_token, code=req.code
+        db,
+        challenge_token=req.mfa_challenge_token,
+        code=req.code,
+        remember_device=req.remember_device,
     )
 
 

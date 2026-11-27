@@ -120,3 +120,10 @@ def verify_totp_code(secret: str, code: str) -> bool:
 
 def generate_recovery_codes(count: int = 10) -> list[str]:
     return [f"{secrets.token_hex(4)}-{secrets.token_hex(4)}" for _ in range(count)]
+
+
+def generate_device_trust_token() -> str:
+    """A "remember this device" token, issued only after a real MFA
+    challenge succeeds. Stored hashed via hash_token(), same as recovery
+    codes and reset tokens."""
+    return secrets.token_urlsafe(32)

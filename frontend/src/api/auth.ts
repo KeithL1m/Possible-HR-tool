@@ -1,9 +1,13 @@
 import { apiClient } from './client'
+import { getDeviceTrustToken } from './tokenStorage'
 
 export interface TokenResponse {
   access_token: string
   refresh_token: string
   token_type: string
+  // Only present when this call just established new "remember this
+  // device" trust (remember_device: true on the mfa/verify call).
+  device_trust_token: string | null
 }
 
 // Either a real token pair (mfa_required: false) or, when the account has
@@ -26,6 +30,7 @@ export async function login(
     org_slug: orgSlug,
     email,
     password,
+    device_trust_token: getDeviceTrustToken(orgSlug, email),
   })
   return data
 }
@@ -33,10 +38,12 @@ export async function login(
 export async function verifyMfaLogin(
   mfaChallengeToken: string,
   code: string,
+  rememberDevice: boolean,
 ): Promise<TokenResponse> {
   const { data } = await apiClient.post<TokenResponse>('/auth/mfa/verify', {
     mfa_challenge_token: mfaChallengeToken,
     code,
+    remember_device: rememberDevice,
   })
   return data
 }

@@ -21,6 +21,10 @@ class LoginRequest(BaseModel):
     org_slug: str
     email: EmailStr
     password: str
+    # A previously-issued "remember this device" token, if the browser has
+    # one stored for this account. A valid, unexpired match lets this login
+    # skip the MFA challenge even though the account has MFA enabled.
+    device_trust_token: str | None = None
 
 
 class RefreshRequest(BaseModel):
@@ -54,6 +58,10 @@ class TokenResponse(BaseModel):
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
+    # Only set when a new trust was just established (remember_device=True
+    # on the MFA verify call that produced these tokens) — the client should
+    # store it and send it back as device_trust_token on future logins.
+    device_trust_token: str | None = None
 
 
 class LoginResponse(BaseModel):

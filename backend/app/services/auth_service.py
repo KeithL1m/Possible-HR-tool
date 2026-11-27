@@ -14,6 +14,7 @@ from app.core.security import (
     decode_mfa_secret,
     decode_token,
     encode_mfa_secret,
+    generate_device_trust_token,
     generate_recovery_codes,
     generate_totp_secret,
     hash_password,
@@ -25,6 +26,7 @@ from app.core.security import (
 from app.models.leave_type_config import LeaveTypeConfig
 from app.models.mfa_recovery_code import MfaRecoveryCode
 from app.models.organization import Organization
+from app.models.trusted_device import TrustedDevice
 from app.models.user import User, UserRole
 from app.schemas.auth import BootstrapRequest, LoginResponse, TokenResponse
 from app.schemas.mfa import MfaConfirmResponse, MfaEnrollResponse, MfaStatusResponse
@@ -33,6 +35,7 @@ from app.services import email_service
 RESET_TOKEN_EXPIRY = timedelta(hours=1)
 VERIFICATION_TOKEN_EXPIRY = timedelta(hours=1)
 LOCKOUT_DURATION = timedelta(minutes=settings.login_lockout_duration_minutes)
+TRUSTED_DEVICE_EXPIRY = timedelta(days=settings.trusted_device_expire_days)
 
 
 def _is_expired(expires_at: datetime) -> bool:
@@ -137,8 +140,28 @@ def _record_failed_attempt(user: User) -> None:
         user.locked_until = datetime.now(UTC) + LOCKOUT_DURATION
 
 
+async def _is_device_trusted(db: AsyncSession, *, user: User, token: str | None) -> bool:
+    if token is None:
+        return False
+    result = await db.execute(
+        select(TrustedDevice).where(
+            TrustedDevice.user_id == user.id,
+            TrustedDevice.token_hash == hash_token(token),
+        )
+    )
+    device = result.scalar_one_or_none()
+    if device is None:
+        return False
+    return not _is_expired(device.expires_at)
+
+
 async def authenticate_user(
-    db: AsyncSession, *, org_slug: str, email: str, password: str
+    db: AsyncSession,
+    *,
+    org_slug: str,
+    email: str,
+    password: str,
+    device_trust_token: str | None = None,
 ) -> LoginResponse:
     unauthorized = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
@@ -165,7 +188,7 @@ async def authenticate_user(
     user.locked_until = None
     await db.commit()
 
-    if user.mfa_enabled:
+    if user.mfa_enabled and not await _is_device_trusted(db, user=user, token=device_trust_token):
         challenge_token = create_mfa_challenge_token(user_id=user.id, org_id=user.org_id)
         return LoginResponse(mfa_required=True, mfa_challenge_token=challenge_token)
 
@@ -175,7 +198,9 @@ async def authenticate_user(
     )
 
 
-async def verify_mfa_and_login(db: AsyncSession, *, challenge_token: str, code: str) -> TokenResponse:
+async def verify_mfa_and_login(
+    db: AsyncSession, *, challenge_token: str, code: str, remember_device: bool = False
+) -> TokenResponse:
     invalid = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired code"
     )
@@ -210,7 +235,21 @@ async def verify_mfa_and_login(db: AsyncSession, *, challenge_token: str, code: 
     user.locked_until = None
     await db.commit()
 
-    return _issue_token_pair(user)
+    tokens = _issue_token_pair(user)
+    if remember_device:
+        plaintext = generate_device_trust_token()
+        db.add(
+            TrustedDevice(
+                org_id=user.org_id,
+                user_id=user.id,
+                token_hash=hash_token(plaintext),
+                expires_at=datetime.now(UTC) + TRUSTED_DEVICE_EXPIRY,
+            )
+        )
+        await db.commit()
+        tokens.device_trust_token = plaintext
+
+    return tokens
 
 
 async def _try_consume_recovery_code(db: AsyncSession, *, user: User, code: str) -> bool:
@@ -293,6 +332,9 @@ async def disable_mfa(db: AsyncSession, *, user_id: uuid.UUID, password: str) ->
     user.mfa_enabled = False
     user.mfa_secret = None
     await db.execute(delete(MfaRecoveryCode).where(MfaRecoveryCode.user_id == user.id))
+    # Trusted devices only mean anything while MFA exists to bypass — clear
+    # them so re-enrolling later starts with a clean slate, not stale trust.
+    await db.execute(delete(TrustedDevice).where(TrustedDevice.user_id == user.id))
     await db.commit()
 
 
@@ -424,6 +466,9 @@ async def logout_everywhere(db: AsyncSession, *, user_id: uuid.UUID) -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
     user.token_version += 1
+    # Otherwise a stolen trust token would keep skipping MFA even after
+    # every other session has been revoked.
+    await db.execute(delete(TrustedDevice).where(TrustedDevice.user_id == user.id))
     await db.commit()
 
 

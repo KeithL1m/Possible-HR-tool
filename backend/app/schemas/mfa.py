@@ -25,3 +25,4 @@ class MfaDisableRequest(BaseModel):
 class MfaVerifyRequest(BaseModel):
     mfa_challenge_token: str
     code: str
+    remember_device: bool = False

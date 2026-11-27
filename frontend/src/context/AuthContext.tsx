@@ -52,10 +52,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return applyLoginResponse(resp)
   }
 
-  async function completeMfaLogin(mfaChallengeToken: string, code: string) {
-    const tokens = await verifyMfaLoginRequest(mfaChallengeToken, code)
+  async function completeMfaLogin(mfaChallengeToken: string, code: string, rememberDevice: boolean) {
+    const tokens = await verifyMfaLoginRequest(mfaChallengeToken, code, rememberDevice)
     setTokens(tokens.access_token, tokens.refresh_token)
     setClaims(decodeJwt(tokens.access_token))
+    return tokens.device_trust_token
   }
 
   function logout() {

@@ -15,7 +15,15 @@ export interface AuthContextValue {
   mustChangePassword: boolean
   emailVerified: boolean
   login: (orgSlug: string, email: string, password: string) => Promise<AuthStepResult>
-  completeMfaLogin: (mfaChallengeToken: string, code: string) => Promise<void>
+  // Resolves with the new device-trust token when rememberDevice succeeded
+  // and the server issued one — null otherwise. The caller decides whether
+  // and where to persist it (it needs the org/email to key it correctly,
+  // which this context doesn't track long-term).
+  completeMfaLogin: (
+    mfaChallengeToken: string,
+    code: string,
+    rememberDevice: boolean,
+  ) => Promise<string | null>
   logout: () => void
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>
   verifyEmail: (token: string) => Promise<void>

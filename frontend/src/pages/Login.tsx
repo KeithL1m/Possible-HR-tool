@@ -1,6 +1,7 @@
 import { useState, type CSSProperties, type FormEvent } from 'react'
 import { isAxiosError } from 'axios'
 import { Link, useNavigate } from 'react-router-dom'
+import { setDeviceTrustToken } from '../api/tokenStorage'
 import { MfaChallengeForm } from '../components/MfaChallengeForm'
 import { useAuth } from '../context/useAuth'
 
@@ -53,7 +54,13 @@ export default function Login() {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
         <MfaChallengeForm
           mfaChallengeToken={mfaChallengeToken}
-          onSuccess={() => navigate('/dashboard')}
+          showRememberDevice
+          onSuccess={(deviceTrustToken) => {
+            if (deviceTrustToken) {
+              setDeviceTrustToken(orgSlug, email, deviceTrustToken)
+            }
+            navigate('/dashboard')
+          }}
           onCancel={() => setMfaChallengeToken(null)}
         />
       </div>

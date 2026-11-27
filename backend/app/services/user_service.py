@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import hash_password, hash_token
 from app.models.employee import Employee
 from app.models.mfa_recovery_code import MfaRecoveryCode
+from app.models.trusted_device import TrustedDevice
 from app.models.user import User
 from app.schemas.user import UserCreate, UserUpdate
 from app.services import audit_service, email_service
@@ -131,6 +132,7 @@ async def admin_disable_mfa(
     user.mfa_enabled = False
     user.mfa_secret = None
     await db.execute(delete(MfaRecoveryCode).where(MfaRecoveryCode.user_id == user.id))
+    await db.execute(delete(TrustedDevice).where(TrustedDevice.user_id == user.id))
 
     await audit_service.record(
         db,
