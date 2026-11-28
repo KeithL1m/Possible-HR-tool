@@ -1,9 +1,12 @@
 import logging
+import smtplib
 import uuid
+from email.message import EmailMessage
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.models.sent_email import SentEmail
 
 logger = logging.getLogger("app.email")
@@ -14,27 +17,50 @@ if not logger.handlers:
     logger.addHandler(_handler)
 
 
+def _send_via_smtp(*, to_email: str, subject: str, body: str) -> None:
+    message = EmailMessage()
+    message["From"] = settings.email_from_address or settings.smtp_username
+    message["To"] = to_email
+    message["Subject"] = subject
+    message.set_content(body)
+
+    with smtplib.SMTP(settings.smtp_host, settings.smtp_port) as server:
+        server.starttls()
+        server.login(settings.smtp_username, settings.smtp_password)
+        server.send_message(message)
+
+
 async def _dispatch(
     db: AsyncSession, *, org_id: uuid.UUID, to_email: str, subject: str, body: str
 ) -> None:
-    """No real email provider is configured yet — this logs what would have
-    been sent and saves it for the in-app Dev Mailbox, instead of actually
-    delivering it. Swap this implementation for a real provider (SMTP/
-    SendGrid/SES) later without changing any caller — and once that exists,
-    delete the Dev Mailbox page/endpoint entirely rather than keeping it
-    around, since it exposes live reset/verification tokens.
+    """"simulated" (default): logs what would have been sent and saves it
+    for the in-app Dev Mailbox instead of actually delivering it — this is
+    what the automated test suite runs against, since it can't depend on a
+    real network call. "smtp": also actually sends it via Gmail SMTP.
+
+    A real-send failure is logged, not raised — forgot-password in
+    particular must always return 204 regardless (anti-enumeration), and a
+    transient SMTP hiccup shouldn't turn into a 500 for the caller either way.
     """
     logger.info(
-        "\n--- SIMULATED EMAIL -----------------------------------\n"
+        "\n--- %s EMAIL -----------------------------------\n"
         "To: %s\n"
         "Subject: %s\n"
         "\n"
         "%s\n"
         "---------------------------------------------------------",
+        "SIMULATED" if settings.email_provider == "simulated" else "REAL",
         to_email,
         subject,
         body,
     )
+
+    if settings.email_provider == "smtp":
+        try:
+            _send_via_smtp(to_email=to_email, subject=subject, body=body)
+        except Exception:
+            logger.exception("Failed to send real email to %s", to_email)
+
     db.add(SentEmail(org_id=org_id, to_email=to_email, subject=subject, body=body))
     await db.commit()
 
@@ -66,8 +92,11 @@ async def send_password_reset_email(
         to_email=to_email,
         subject="Reset your HR Tool password",
         body=(
-            f"A password reset was requested for this account. Reset token: {reset_token}\n"
-            "This token expires in 1 hour and can only be used once.\n"
+            "A password reset was requested for this account. Click the link below to "
+            "choose a new password:\n\n"
+            f"{settings.frontend_base_url}/reset-password?token={reset_token}\n\n"
+            f"Reset token: {reset_token}\n"
+            "This link expires in 1 hour and can only be used once.\n"
             "If you didn't request this, you can ignore this email."
         ),
     )
