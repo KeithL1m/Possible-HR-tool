@@ -61,16 +61,18 @@ async def test_leave_submission_notifies_managers_but_not_the_submitter(client, 
     assert admin_unread.json()["count"] == 0
 
     # The worker submitting should notify the admin (the only manager/admin here).
-    submit_resp = await client.post(
-        "/api/v1/leave-requests",
-        headers=worker_headers,
-        json={
-            "leave_type_id": sick_id,
-            "start_date": "2026-10-10",
-            "end_date": "2026-10-10",
-            "reason": "Flu",
-        },
-    )
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="app.email"):
+        submit_resp = await client.post(
+            "/api/v1/leave-requests",
+            headers=worker_headers,
+            json={
+                "leave_type_id": sick_id,
+                "start_date": "2026-10-10",
+                "end_date": "2026-10-10",
+                "reason": "Flu",
+            },
+        )
     assert submit_resp.status_code == 201, submit_resp.text
 
     admin_unread_after = await client.get(
@@ -81,6 +83,11 @@ async def test_leave_submission_notifies_managers_but_not_the_submitter(client, 
     admin_list = await client.get("/api/v1/notifications", headers=admin_headers)
     assert "Jamie Worker" in admin_list.json()[0]["message"]
     assert "Sick" in admin_list.json()[0]["message"]
+
+    # The same message also went out as an email to the admin.
+    assert "New leave request to review" in caplog.text
+    assert "To: admin@acme-corp.com" in caplog.text
+    assert "Jamie Worker" in caplog.text
 
     # The worker themselves shouldn't be notified about their own submission.
     worker_unread = await client.get("/api/v1/notifications/unread-count", headers=worker_headers)
@@ -107,7 +114,9 @@ async def test_leave_decision_notifies_the_employee(client, caplog):
     )
     request_id = create_resp.json()["id"]
 
-    await client.patch(f"/api/v1/leave-requests/{request_id}/approve", headers=admin_headers)
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="app.email"):
+        await client.patch(f"/api/v1/leave-requests/{request_id}/approve", headers=admin_headers)
 
     worker_unread = await client.get("/api/v1/notifications/unread-count", headers=worker_headers)
     assert worker_unread.json()["count"] == 1
@@ -117,6 +126,10 @@ async def test_leave_decision_notifies_the_employee(client, caplog):
     assert worker_list.json()[0]["entity_type"] == "leave_request"
     assert worker_list.json()[0]["entity_id"] == request_id
 
+    # The same decision also went out as an email to the worker.
+    assert "Your leave request was approved" in caplog.text
+    assert "To: worker@acme-corp.com" in caplog.text
+
 
 async def test_overtime_submission_and_decision_notify_correctly(client, caplog):
     tokens = await bootstrap_org(client)
@@ -125,24 +138,32 @@ async def test_overtime_submission_and_decision_notify_correctly(client, caplog)
     worker = await _create_linked_worker(client, admin_headers, caplog)
     worker_headers = _auth_header(worker["tokens"]["access_token"])
 
-    create_resp = await client.post(
-        "/api/v1/overtime-requests",
-        headers=worker_headers,
-        json={"date": "2026-10-01", "expected_hours": 3.5, "reason": "Launch prep"},
-    )
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="app.email"):
+        create_resp = await client.post(
+            "/api/v1/overtime-requests",
+            headers=worker_headers,
+            json={"date": "2026-10-01", "expected_hours": 3.5, "reason": "Launch prep"},
+        )
     request_id = create_resp.json()["id"]
 
     admin_unread = await client.get("/api/v1/notifications/unread-count", headers=admin_headers)
     assert admin_unread.json()["count"] == 1
     admin_list = await client.get("/api/v1/notifications", headers=admin_headers)
     assert "requested overtime" in admin_list.json()[0]["message"]
+    assert "New overtime request to review" in caplog.text
+    assert "To: admin@acme-corp.com" in caplog.text
 
-    await client.patch(f"/api/v1/overtime-requests/{request_id}/reject", headers=admin_headers)
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="app.email"):
+        await client.patch(f"/api/v1/overtime-requests/{request_id}/reject", headers=admin_headers)
 
     worker_unread = await client.get("/api/v1/notifications/unread-count", headers=worker_headers)
     assert worker_unread.json()["count"] == 1
     worker_list = await client.get("/api/v1/notifications", headers=worker_headers)
     assert "rejected" in worker_list.json()[0]["message"]
+    assert "Your overtime request was rejected" in caplog.text
+    assert "To: worker@acme-corp.com" in caplog.text
 
 
 async def test_mark_read_and_mark_all_read(client, caplog):

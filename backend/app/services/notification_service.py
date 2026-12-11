@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.employee import Employee
 from app.models.notification import Notification
 from app.models.user import User, UserRole
+from app.services import email_service
 
 
 async def notify_managers_of_submission(
@@ -18,10 +19,12 @@ async def notify_managers_of_submission(
     message: str,
     entity_type: str,
     entity_id: uuid.UUID,
+    email_subject: str,
 ) -> None:
     """One notification per active admin/manager in the org, excluding the
     submitter themselves (a manager filing their own request shouldn't get a
-    "heads up, you did a thing" notification about it)."""
+    "heads up, you did a thing" notification about it). Each also gets the
+    email counterpart — same message, same recipients."""
     result = await db.execute(
         select(User).where(
             User.org_id == org_id,
@@ -41,6 +44,12 @@ async def notify_managers_of_submission(
                 entity_id=entity_id,
             )
         )
+        email_service.send_notification_email(
+            to_email=recipient.email,
+            subject=email_subject,
+            message=message,
+            entity_type=entity_type,
+        )
 
 
 async def notify_employee_of_decision(
@@ -51,6 +60,7 @@ async def notify_employee_of_decision(
     message: str,
     entity_type: str,
     entity_id: uuid.UUID,
+    email_subject: str,
 ) -> None:
     """No-op if the employee has no linked login — same as how the rest of
     the app treats "not linked" (nothing to notify)."""
@@ -70,6 +80,16 @@ async def notify_employee_of_decision(
             entity_id=entity_id,
         )
     )
+
+    user_result = await db.execute(select(User).where(User.id == employee.user_id))
+    user = user_result.scalar_one_or_none()
+    if user is not None:
+        email_service.send_notification_email(
+            to_email=user.email,
+            subject=email_subject,
+            message=message,
+            entity_type=entity_type,
+        )
 
 
 async def list_my_notifications(

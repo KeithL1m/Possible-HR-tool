@@ -33,6 +33,7 @@ async def create_request(
         ),
         entity_type="overtime_request",
         entity_id=request.id,
+        email_subject="New overtime request to review",
     )
 
     await db.commit()
@@ -98,6 +99,7 @@ async def approve(
         message=f"Your overtime request for {request.date} was approved",
         entity_type="overtime_request",
         entity_id=request.id,
+        email_subject="Your overtime request was approved",
     )
     await db.commit()
     await db.refresh(request)
@@ -127,6 +129,7 @@ async def reject(
         message=f"Your overtime request for {request.date} was rejected",
         entity_type="overtime_request",
         entity_id=request.id,
+        email_subject="Your overtime request was rejected",
     )
     await db.commit()
     await db.refresh(request)

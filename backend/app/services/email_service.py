@@ -88,3 +88,24 @@ def send_verification_email(*, to_email: str, verification_token: str) -> None:
         subject="Verify your email address",
         body=f"Please confirm this email address. Verification token: {verification_token}",
     )
+
+
+# Where the relevant entity actually lives in the app, so a notification
+# email can link straight back to it instead of just the dashboard.
+_ENTITY_TYPE_PATHS = {
+    "leave_request": "/leave",
+    "overtime_request": "/attendance",
+}
+
+
+def send_notification_email(*, to_email: str, subject: str, message: str, entity_type: str) -> None:
+    """Email counterpart to an in-app Notification — same message text, same
+    four trigger points (leave/overtime submitted or decided), called
+    alongside the Notification row rather than as a separate thing callers
+    have to remember."""
+    path = _ENTITY_TYPE_PATHS.get(entity_type, "/dashboard")
+    _dispatch(
+        to_email=to_email,
+        subject=subject,
+        body=f"{message}\n\n{settings.frontend_base_url}{path}",
+    )

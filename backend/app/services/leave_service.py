@@ -151,6 +151,7 @@ async def create_request(
         ),
         entity_type="leave_request",
         entity_id=request.id,
+        email_subject="New leave request to review",
     )
 
     await db.commit()
@@ -220,6 +221,7 @@ async def approve(
         ),
         entity_type="leave_request",
         entity_id=request.id,
+        email_subject="Your leave request was approved",
     )
     await db.commit()
     await db.refresh(request)
@@ -255,6 +257,7 @@ async def reject(
         ),
         entity_type="leave_request",
         entity_id=request.id,
+        email_subject="Your leave request was rejected",
     )
     await db.commit()
     await db.refresh(request)
