@@ -110,8 +110,8 @@ async def bootstrap_organization(db: AsyncSession, req: BootstrapRequest) -> Tok
     await db.commit()
     await db.refresh(admin)
 
-    await email_service.send_verification_email(
-        db, org_id=org.id, to_email=admin.email, verification_token=verification_token
+    email_service.send_verification_email(
+        to_email=admin.email, verification_token=verification_token
     )
 
     return _issue_token_pair(admin)
@@ -416,9 +416,7 @@ async def forgot_password(db: AsyncSession, *, org_slug: str, email: str) -> Non
     user.reset_token_expires_at = datetime.now(UTC) + RESET_TOKEN_EXPIRY
     await db.commit()
 
-    await email_service.send_password_reset_email(
-        db, org_id=org.id, to_email=user.email, reset_token=reset_token
-    )
+    email_service.send_password_reset_email(to_email=user.email, reset_token=reset_token)
 
 
 async def reset_password(db: AsyncSession, *, token: str, new_password: str) -> LoginResponse:
@@ -509,6 +507,6 @@ async def resend_verification(db: AsyncSession, *, user_id: uuid.UUID) -> None:
     user.email_verification_expires_at = datetime.now(UTC) + VERIFICATION_TOKEN_EXPIRY
     await db.commit()
 
-    await email_service.send_verification_email(
-        db, org_id=user.org_id, to_email=user.email, verification_token=verification_token
+    email_service.send_verification_email(
+        to_email=user.email, verification_token=verification_token
     )

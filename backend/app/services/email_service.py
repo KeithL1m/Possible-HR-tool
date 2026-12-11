@@ -1,13 +1,8 @@
 import logging
 import smtplib
-import uuid
 from email.message import EmailMessage
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
-from app.models.sent_email import SentEmail
 
 logger = logging.getLogger("app.email")
 logger.setLevel(logging.INFO)
@@ -30,11 +25,8 @@ def _send_via_smtp(*, to_email: str, subject: str, body: str) -> None:
         server.send_message(message)
 
 
-async def _dispatch(
-    db: AsyncSession, *, org_id: uuid.UUID, to_email: str, subject: str, body: str
-) -> None:
-    """"simulated" (default): logs what would have been sent and saves it
-    for the in-app Dev Mailbox instead of actually delivering it — this is
+def _dispatch(*, to_email: str, subject: str, body: str) -> None:
+    """"simulated" (default): just logs what would have been sent — this is
     what the automated test suite runs against, since it can't depend on a
     real network call. "smtp": also actually sends it via Gmail SMTP.
 
@@ -61,18 +53,11 @@ async def _dispatch(
         except Exception:
             logger.exception("Failed to send real email to %s", to_email)
 
-    db.add(SentEmail(org_id=org_id, to_email=to_email, subject=subject, body=body))
-    await db.commit()
 
-
-async def send_temporary_password_email(
-    db: AsyncSession, *, org_id: uuid.UUID, to_email: str, temporary_password: str
-) -> None:
+def send_temporary_password_email(*, to_email: str, temporary_password: str) -> None:
     # This is the one place the secret travels now — POST /users no longer
     # also returns it in the API response (see user_service.create_user).
-    await _dispatch(
-        db,
-        org_id=org_id,
+    _dispatch(
         to_email=to_email,
         subject="Your HR Tool account is ready",
         body=(
@@ -82,12 +67,8 @@ async def send_temporary_password_email(
     )
 
 
-async def send_password_reset_email(
-    db: AsyncSession, *, org_id: uuid.UUID, to_email: str, reset_token: str
-) -> None:
-    await _dispatch(
-        db,
-        org_id=org_id,
+def send_password_reset_email(*, to_email: str, reset_token: str) -> None:
+    _dispatch(
         to_email=to_email,
         subject="Reset your HR Tool password",
         body=(
@@ -101,27 +82,9 @@ async def send_password_reset_email(
     )
 
 
-async def send_verification_email(
-    db: AsyncSession, *, org_id: uuid.UUID, to_email: str, verification_token: str
-) -> None:
-    await _dispatch(
-        db,
-        org_id=org_id,
+def send_verification_email(*, to_email: str, verification_token: str) -> None:
+    _dispatch(
         to_email=to_email,
         subject="Verify your email address",
         body=f"Please confirm this email address. Verification token: {verification_token}",
     )
-
-
-async def list_sent_emails(
-    db: AsyncSession, *, org_id: uuid.UUID, limit: int = 50
-) -> list[SentEmail]:
-    """Backs the Dev Mailbox page — DEV ONLY, see the module docstring note
-    on SentEmail."""
-    result = await db.execute(
-        select(SentEmail)
-        .where(SentEmail.org_id == org_id)
-        .order_by(SentEmail.created_at.desc())
-        .limit(limit)
-    )
-    return list(result.scalars().all())

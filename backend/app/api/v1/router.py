@@ -5,7 +5,6 @@ from app.api.v1.endpoints import (
     audit_logs,
     auth,
     departments,
-    dev_mailbox,
     employees,
     health,
     leave,
@@ -29,4 +28,3 @@ api_router.include_router(leave_types.router, prefix="/leave-types", tags=["leav
 api_router.include_router(audit_logs.router, prefix="/audit-logs", tags=["audit-logs"])
 api_router.include_router(users.router, prefix="/users", tags=["users"])
 api_router.include_router(notifications.router, prefix="/notifications", tags=["notifications"])
-api_router.include_router(dev_mailbox.router, prefix="/dev-mailbox", tags=["dev-mailbox"])

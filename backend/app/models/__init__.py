@@ -8,7 +8,6 @@ from app.models.mfa_recovery_code import MfaRecoveryCode
 from app.models.notification import Notification
 from app.models.organization import Organization
 from app.models.overtime_request import OvertimeRequest
-from app.models.sent_email import SentEmail
 from app.models.time_entry import TimeEntry
 from app.models.trusted_device import TrustedDevice
 from app.models.user import User
@@ -24,7 +23,6 @@ __all__ = [
     "Notification",
     "Organization",
     "OvertimeRequest",
-    "SentEmail",
     "TimeEntry",
     "TrustedDevice",
     "User",

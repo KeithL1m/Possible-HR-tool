@@ -1,6 +1,6 @@
 import { useState, type CSSProperties, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, Navigate } from 'react-router-dom'
+import { Navigate } from 'react-router-dom'
 import { listNeedsReviewEntries, triggerSweepNow } from '../api/attendance'
 import { listEmployees } from '../api/employees'
 import {
@@ -432,17 +432,6 @@ export default function Settings() {
             <OrganizationSettingsForm organization={orgQuery.data} />
             <LeaveTypesManager />
             <AttendanceSweepStatus organization={orgQuery.data} />
-
-            <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px' }}>
-              <h2 style={{ fontSize: 15 }}>Dev Mailbox</h2>
-              <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4, marginBottom: 14 }}>
-                No real email provider is wired up yet — view every simulated password reset,
-                verification, and welcome email here instead of checking server logs.
-              </div>
-              <Link to="/dev-mailbox" className="ghost-btn" style={{ display: 'inline-block', textDecoration: 'none' }}>
-                Open Dev Mailbox
-              </Link>
-            </div>
           </>
         )}
       </main>

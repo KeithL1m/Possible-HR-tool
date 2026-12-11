@@ -1,0 +1,24 @@
+MySQL vs PostgreSQL — quick reference
+
+(This project uses PostgreSQL — see backend/app/core/config.py and docker-compose.yml.)
+
+Think of MySQL as a fast, lightweight filing cabinet, while PostgreSQL is a heavy-duty, customizable power tool. Both store organized data safely, so you rarely go wrong with either, but they shine in different situations.
+
+Here is the plain-English breakdown:
+
+MySQL: Simple and Fast
+
+- What it's best at: Reading and showing information quickly.
+- The vibe: Fast, straightforward, and easy to get running. It doesn't overcomplicate things.
+- Real-world examples: A blog (like WordPress), an online store catalog, or a user login system where you are mostly just looking up basic info over and over.
+
+PostgreSQL: Smart and Flexible
+
+- What it's best at: Complex questions, heavy writing/updating, and messy or specialized data.
+- The vibe: Strict, powerful, and packed with extra features. It protects you from accidentally saving bad data and can handle multiple different jobs at once.
+- Real-world examples: A financial app, a map/location app, an analytics dashboard, or an AI tool that needs to search through lots of different data types at the same time.
+
+Which one should you pick?
+
+- Pick PostgreSQL if you are starting a brand-new project and aren't sure what you'll need later. It grows with you easily so you won't hit a wall down the road.
+- Pick MySQL if you are building a simple website, using a tool that already requires it (like WordPress or older PHP setups), or want something very lightweight to run on a small server.
