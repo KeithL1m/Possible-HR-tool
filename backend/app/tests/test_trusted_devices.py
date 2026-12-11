@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -7,7 +8,7 @@ from sqlalchemy import select
 from app.core.database import AsyncSessionLocal
 from app.models.trusted_device import TrustedDevice
 from app.models.user import User
-from app.tests.conftest import bootstrap_org
+from app.tests.conftest import bootstrap_org, extract_from_email_log
 
 
 def _auth_header(token: str) -> dict:
@@ -213,7 +214,7 @@ async def test_disable_mfa_revokes_trusted_devices(client):
     _ = device_token
 
 
-async def test_admin_disable_mfa_revokes_trusted_devices(client):
+async def test_admin_disable_mfa_revokes_trusted_devices(client, caplog):
     tokens = await bootstrap_org(client)
     admin_headers = _auth_header(tokens["access_token"])
 
@@ -228,13 +229,15 @@ async def test_admin_disable_mfa_revokes_trusted_devices(client):
         },
     )
     employee_id = create_resp.json()["id"]
-    user_resp = await client.post(
-        "/api/v1/users",
-        headers=admin_headers,
-        json={"email": "jane@acme-corp.com", "role": "employee", "employee_id": employee_id},
-    )
-    jane_id = user_resp.json()["user"]["id"]
-    temp_password = user_resp.json()["temporary_password"]
+    with caplog.at_level(logging.INFO, logger="app.email"):
+        user_resp = await client.post(
+            "/api/v1/users",
+            headers=admin_headers,
+            json={"email": "jane@acme-corp.com", "role": "employee", "employee_id": employee_id},
+        )
+    assert user_resp.status_code == 201, user_resp.text
+    jane_id = user_resp.json()["id"]
+    temp_password = extract_from_email_log(caplog.text, "Temporary password")
 
     login_resp = await client.post(
         "/api/v1/auth/login",

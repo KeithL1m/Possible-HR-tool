@@ -18,11 +18,6 @@ export interface UserCreateInput {
   employee_id?: string | null
 }
 
-export interface UserCreateResponse {
-  user: AppUser
-  temporary_password: string
-}
-
 export interface UserUpdateInput {
   is_active?: boolean
 }
@@ -32,8 +27,11 @@ export async function listUsers(): Promise<AppUser[]> {
   return data
 }
 
-export async function createUser(input: UserCreateInput): Promise<UserCreateResponse> {
-  const { data } = await apiClient.post<UserCreateResponse>('/users', input)
+// The temp password is no longer returned here — it's emailed directly to
+// the new user now that real delivery works, rather than also traveling
+// through the API response.
+export async function createUser(input: UserCreateInput): Promise<AppUser> {
+  const { data } = await apiClient.post<AppUser>('/users', input)
   return data
 }
 

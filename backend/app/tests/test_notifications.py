@@ -1,4 +1,6 @@
-from app.tests.conftest import bootstrap_org, get_leave_type_id
+import logging
+
+from app.tests.conftest import bootstrap_org, extract_from_email_log, get_leave_type_id
 from app.tests.test_attendance import _create_employee_for_admin
 
 
@@ -6,7 +8,9 @@ def _auth_header(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-async def _create_linked_worker(client, admin_headers, email: str = "worker@acme-corp.com") -> dict:
+async def _create_linked_worker(
+    client, admin_headers, caplog, email: str = "worker@acme-corp.com"
+) -> dict:
     """Creates an Employee + an employee-role login linked to it, logs in as
     them, and returns their tokens plus the employee id."""
     employee_resp = await client.post(
@@ -16,12 +20,14 @@ async def _create_linked_worker(client, admin_headers, email: str = "worker@acme
     )
     employee_id = employee_resp.json()["id"]
 
-    user_resp = await client.post(
-        "/api/v1/users",
-        headers=admin_headers,
-        json={"email": email, "role": "employee", "employee_id": employee_id},
-    )
-    temp_password = user_resp.json()["temporary_password"]
+    with caplog.at_level(logging.INFO, logger="app.email"):
+        user_resp = await client.post(
+            "/api/v1/users",
+            headers=admin_headers,
+            json={"email": email, "role": "employee", "employee_id": employee_id},
+        )
+    assert user_resp.status_code == 201, user_resp.text
+    temp_password = extract_from_email_log(caplog.text, "Temporary password")
 
     login_resp = await client.post(
         "/api/v1/auth/login",
@@ -30,12 +36,12 @@ async def _create_linked_worker(client, admin_headers, email: str = "worker@acme
     return {"tokens": login_resp.json(), "employee_id": employee_id}
 
 
-async def test_leave_submission_notifies_managers_but_not_the_submitter(client):
+async def test_leave_submission_notifies_managers_but_not_the_submitter(client, caplog):
     tokens = await bootstrap_org(client)
     admin_headers = _auth_header(tokens["access_token"])
     await _create_employee_for_admin(client, admin_headers)
 
-    worker = await _create_linked_worker(client, admin_headers)
+    worker = await _create_linked_worker(client, admin_headers, caplog)
     worker_headers = _auth_header(worker["tokens"]["access_token"])
     vacation_id = await get_leave_type_id(client, admin_headers, "Vacation")
     sick_id = await get_leave_type_id(client, admin_headers, "Sick")
@@ -81,11 +87,11 @@ async def test_leave_submission_notifies_managers_but_not_the_submitter(client):
     assert worker_unread.json()["count"] == 0
 
 
-async def test_leave_decision_notifies_the_employee(client):
+async def test_leave_decision_notifies_the_employee(client, caplog):
     tokens = await bootstrap_org(client)
     admin_headers = _auth_header(tokens["access_token"])
 
-    worker = await _create_linked_worker(client, admin_headers)
+    worker = await _create_linked_worker(client, admin_headers, caplog)
     worker_headers = _auth_header(worker["tokens"]["access_token"])
     vacation_id = await get_leave_type_id(client, admin_headers, "Vacation")
 
@@ -112,11 +118,11 @@ async def test_leave_decision_notifies_the_employee(client):
     assert worker_list.json()[0]["entity_id"] == request_id
 
 
-async def test_overtime_submission_and_decision_notify_correctly(client):
+async def test_overtime_submission_and_decision_notify_correctly(client, caplog):
     tokens = await bootstrap_org(client)
     admin_headers = _auth_header(tokens["access_token"])
 
-    worker = await _create_linked_worker(client, admin_headers)
+    worker = await _create_linked_worker(client, admin_headers, caplog)
     worker_headers = _auth_header(worker["tokens"]["access_token"])
 
     create_resp = await client.post(
@@ -139,11 +145,11 @@ async def test_overtime_submission_and_decision_notify_correctly(client):
     assert "rejected" in worker_list.json()[0]["message"]
 
 
-async def test_mark_read_and_mark_all_read(client):
+async def test_mark_read_and_mark_all_read(client, caplog):
     tokens = await bootstrap_org(client)
     admin_headers = _auth_header(tokens["access_token"])
 
-    worker = await _create_linked_worker(client, admin_headers)
+    worker = await _create_linked_worker(client, admin_headers, caplog)
     worker_headers = _auth_header(worker["tokens"]["access_token"])
     vacation_id = await get_leave_type_id(client, admin_headers, "Vacation")
 
@@ -183,11 +189,11 @@ async def test_mark_read_and_mark_all_read(client):
     assert after_all_read.json()["count"] == 0
 
 
-async def test_cannot_mark_someone_elses_notification_as_read(client):
+async def test_cannot_mark_someone_elses_notification_as_read(client, caplog):
     tokens = await bootstrap_org(client)
     admin_headers = _auth_header(tokens["access_token"])
 
-    worker = await _create_linked_worker(client, admin_headers)
+    worker = await _create_linked_worker(client, admin_headers, caplog)
     worker_headers = _auth_header(worker["tokens"]["access_token"])
     vacation_id = await get_leave_type_id(client, admin_headers, "Vacation")
 

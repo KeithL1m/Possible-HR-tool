@@ -1,9 +1,15 @@
 import os
+import re
 
 # Must be set before any `app.*` import triggers Settings()/engine creation.
 os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
 os.environ.setdefault("JWT_SECRET", "test-secret")
 os.environ.setdefault("BOOTSTRAP_SETUP_TOKEN", "test-bootstrap-token")
+# Force-pinned, not setdefault: tests must never depend on whatever the real
+# .env's EMAIL_PROVIDER happens to be set to. Without this, a dev .env with
+# EMAIL_PROVIDER=smtp makes every test attempt a real network SMTP call —
+# slow, flaky, and a real risk of sending actual email during a test run.
+os.environ["EMAIL_PROVIDER"] = "simulated"
 
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -11,6 +17,16 @@ from httpx import ASGITransport, AsyncClient
 from app.core import rate_limit
 from app.core.database import Base, engine
 from app.main import app
+
+
+def extract_from_email_log(log_text: str, label: str) -> str:
+    """Pulls a secret (temp password, reset/verification token) back out of
+    the simulated-email log line, e.g. "Temporary password: abc123" — the
+    only way to recover it in tests now that the API responses that used to
+    also return it directly (POST /users) no longer do."""
+    match = re.search(rf"{label}: (\S+)", log_text)
+    assert match, f"could not find {label!r} in logged email:\n{log_text}"
+    return match.group(1)
 
 
 @pytest_asyncio.fixture(autouse=True)

@@ -68,9 +68,8 @@ async def _dispatch(
 async def send_temporary_password_email(
     db: AsyncSession, *, org_id: uuid.UUID, to_email: str, temporary_password: str
 ) -> None:
-    # Once a real provider is wired up, stop also returning the plaintext
-    # password from the API (see user_service.create_user), since at that
-    # point email is the one place the secret should travel.
+    # This is the one place the secret travels now — POST /users no longer
+    # also returns it in the API response (see user_service.create_user).
     await _dispatch(
         db,
         org_id=org_id,

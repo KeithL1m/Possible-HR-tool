@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.deps import get_current_org_id, require_role
 from app.models.user import User, UserRole
-from app.schemas.user import UserCreate, UserCreateResponse, UserRead, UserUpdate
+from app.schemas.user import UserCreate, UserRead, UserUpdate
 from app.services import user_service
 
 router = APIRouter()
@@ -23,19 +23,19 @@ async def list_users(
     return await user_service.list_users(db, org_id=org_id)
 
 
-@router.post("", response_model=UserCreateResponse, status_code=201)
+@router.post("", response_model=UserRead, status_code=201)
 async def create_user(
     data: UserCreate,
     org_id: uuid.UUID = Depends(get_current_org_id),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(admin_only),
-) -> UserCreateResponse:
-    user, temporary_password = await user_service.create_user(
+) -> UserRead:
+    # The temp password is deliberately not returned here — email is now the
+    # one place it travels, now that real delivery actually works.
+    user, _temporary_password = await user_service.create_user(
         db, org_id=org_id, actor_user_id=current_user.id, data=data
     )
-    return UserCreateResponse(
-        user=UserRead.model_validate(user), temporary_password=temporary_password
-    )
+    return user
 
 
 @router.patch("/{user_id}", response_model=UserRead)

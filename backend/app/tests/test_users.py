@@ -1,4 +1,6 @@
-from app.tests.conftest import bootstrap_org
+import logging
+
+from app.tests.conftest import bootstrap_org, extract_from_email_log
 from app.tests.test_employees import _create_employee_role_user
 
 
@@ -6,20 +8,23 @@ def _auth_header(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-async def test_admin_can_create_standalone_user(client):
+async def test_admin_can_create_standalone_user(client, caplog):
     tokens = await bootstrap_org(client)
     headers = _auth_header(tokens["access_token"])
 
-    resp = await client.post(
-        "/api/v1/users",
-        headers=headers,
-        json={"email": "new.manager@acme-corp.com", "role": "manager"},
-    )
+    with caplog.at_level(logging.INFO, logger="app.email"):
+        resp = await client.post(
+            "/api/v1/users",
+            headers=headers,
+            json={"email": "new.manager@acme-corp.com", "role": "manager"},
+        )
     assert resp.status_code == 201, resp.text
     body = resp.json()
-    assert body["user"]["email"] == "new.manager@acme-corp.com"
-    assert body["user"]["role"] == "manager"
-    assert len(body["temporary_password"]) > 0
+    assert body["email"] == "new.manager@acme-corp.com"
+    assert body["role"] == "manager"
+    # the temp password is no longer in the response — it only travels by email now
+    assert "temporary_password" not in body
+    temp_password = extract_from_email_log(caplog.text, "Temporary password")
 
     # the temporary password actually works
     login_resp = await client.post(
@@ -27,7 +32,7 @@ async def test_admin_can_create_standalone_user(client):
         json={
             "org_slug": "acme",
             "email": "new.manager@acme-corp.com",
-            "password": body["temporary_password"],
+            "password": temp_password,
         },
     )
     assert login_resp.status_code == 200, login_resp.text
@@ -55,7 +60,7 @@ async def test_admin_can_create_user_linked_to_employee(client):
         json={"email": "jane@acme-corp.com", "role": "employee", "employee_id": employee_id},
     )
     assert resp.status_code == 201, resp.text
-    new_user_id = resp.json()["user"]["id"]
+    new_user_id = resp.json()["id"]
 
     get_resp = await client.get(f"/api/v1/employees/{employee_id}", headers=headers)
     assert get_resp.json()["user_id"] == new_user_id
@@ -122,14 +127,16 @@ async def test_employee_role_cannot_create_users(client):
     assert resp.status_code == 403
 
 
-async def test_manager_role_cannot_create_users(client):
+async def test_manager_role_cannot_create_users(client, caplog):
     tokens = await bootstrap_org(client)
     headers = _auth_header(tokens["access_token"])
 
-    manager_resp = await client.post(
-        "/api/v1/users", headers=headers, json={"email": "manager@acme-corp.com", "role": "manager"}
-    )
-    manager_password = manager_resp.json()["temporary_password"]
+    with caplog.at_level(logging.INFO, logger="app.email"):
+        manager_resp = await client.post(
+            "/api/v1/users", headers=headers, json={"email": "manager@acme-corp.com", "role": "manager"}
+        )
+    assert manager_resp.status_code == 201, manager_resp.text
+    manager_password = extract_from_email_log(caplog.text, "Temporary password")
 
     login_resp = await client.post(
         "/api/v1/auth/login",
@@ -160,15 +167,17 @@ async def test_admin_can_list_users(client):
     assert "admin@acme-corp.com" in emails
 
 
-async def test_admin_can_deactivate_and_reactivate_a_user(client):
+async def test_admin_can_deactivate_and_reactivate_a_user(client, caplog):
     tokens = await bootstrap_org(client)
     headers = _auth_header(tokens["access_token"])
 
-    create_resp = await client.post(
-        "/api/v1/users", headers=headers, json={"email": "worker@acme-corp.com", "role": "employee"}
-    )
-    user_id = create_resp.json()["user"]["id"]
-    temp_password = create_resp.json()["temporary_password"]
+    with caplog.at_level(logging.INFO, logger="app.email"):
+        create_resp = await client.post(
+            "/api/v1/users", headers=headers, json={"email": "worker@acme-corp.com", "role": "employee"}
+        )
+    assert create_resp.status_code == 201, create_resp.text
+    user_id = create_resp.json()["id"]
+    temp_password = extract_from_email_log(caplog.text, "Temporary password")
 
     deactivate_resp = await client.patch(
         f"/api/v1/users/{user_id}", headers=headers, json={"is_active": False}
@@ -194,17 +203,19 @@ async def test_admin_can_deactivate_and_reactivate_a_user(client):
     assert allowed_login.status_code == 200
 
 
-async def test_deactivating_a_user_blocks_their_existing_token_immediately(client):
+async def test_deactivating_a_user_blocks_their_existing_token_immediately(client, caplog):
     tokens = await bootstrap_org(client)
     admin_headers = _auth_header(tokens["access_token"])
 
-    create_resp = await client.post(
-        "/api/v1/users",
-        headers=admin_headers,
-        json={"email": "worker@acme-corp.com", "role": "employee"},
-    )
-    user_id = create_resp.json()["user"]["id"]
-    temp_password = create_resp.json()["temporary_password"]
+    with caplog.at_level(logging.INFO, logger="app.email"):
+        create_resp = await client.post(
+            "/api/v1/users",
+            headers=admin_headers,
+            json={"email": "worker@acme-corp.com", "role": "employee"},
+        )
+    assert create_resp.status_code == 201, create_resp.text
+    user_id = create_resp.json()["id"]
+    temp_password = extract_from_email_log(caplog.text, "Temporary password")
 
     login_resp = await client.post(
         "/api/v1/auth/login",
@@ -220,17 +231,19 @@ async def test_deactivating_a_user_blocks_their_existing_token_immediately(clien
     assert resp.status_code == 401
 
 
-async def test_non_admin_cannot_update_users(client):
+async def test_non_admin_cannot_update_users(client, caplog):
     tokens = await bootstrap_org(client)
     admin_headers = _auth_header(tokens["access_token"])
 
-    create_resp = await client.post(
-        "/api/v1/users",
-        headers=admin_headers,
-        json={"email": "worker@acme-corp.com", "role": "employee"},
-    )
-    user_id = create_resp.json()["user"]["id"]
-    temp_password = create_resp.json()["temporary_password"]
+    with caplog.at_level(logging.INFO, logger="app.email"):
+        create_resp = await client.post(
+            "/api/v1/users",
+            headers=admin_headers,
+            json={"email": "worker@acme-corp.com", "role": "employee"},
+        )
+    assert create_resp.status_code == 201, create_resp.text
+    user_id = create_resp.json()["id"]
+    temp_password = extract_from_email_log(caplog.text, "Temporary password")
 
     login_resp = await client.post(
         "/api/v1/auth/login",

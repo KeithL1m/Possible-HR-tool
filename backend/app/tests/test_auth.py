@@ -1,5 +1,4 @@
 import logging
-import re
 from datetime import UTC, datetime, timedelta
 
 from jose import jwt as jose_jwt
@@ -8,16 +7,11 @@ from sqlalchemy import select
 from app.core.database import AsyncSessionLocal
 from app.models.user import User
 from app.tests.conftest import BOOTSTRAP_PAYLOAD, bootstrap_org
+from app.tests.conftest import extract_from_email_log as _extract_token
 
 
 def _unverified_claims(token: str) -> dict:
     return jose_jwt.get_unverified_claims(token)
-
-
-def _extract_token(log_text: str, label: str) -> str:
-    match = re.search(rf"{label}: (\S+)", log_text)
-    assert match, f"could not find {label!r} in logged email:\n{log_text}"
-    return match.group(1)
 
 
 async def test_bootstrap_creates_org_and_admin(client):
@@ -106,16 +100,18 @@ async def test_bootstrap_admin_does_not_need_password_change(client):
     assert _unverified_claims(tokens["access_token"])["must_change_password"] is False
 
 
-async def test_invited_user_must_change_password_until_they_do(client):
+async def test_invited_user_must_change_password_until_they_do(client, caplog):
     tokens = await bootstrap_org(client)
     admin_headers = {"Authorization": f"Bearer {tokens['access_token']}"}
 
-    create_resp = await client.post(
-        "/api/v1/users",
-        headers=admin_headers,
-        json={"email": "new.hire@acme-corp.com", "role": "employee"},
-    )
-    temp_password = create_resp.json()["temporary_password"]
+    with caplog.at_level(logging.INFO, logger="app.email"):
+        create_resp = await client.post(
+            "/api/v1/users",
+            headers=admin_headers,
+            json={"email": "new.hire@acme-corp.com", "role": "employee"},
+        )
+    assert create_resp.status_code == 201, create_resp.text
+    temp_password = _extract_token(caplog.text, "Temporary password")
 
     login_resp = await client.post(
         "/api/v1/auth/login",

@@ -1,6 +1,8 @@
+import logging
+
 import pyotp
 
-from app.tests.conftest import bootstrap_org
+from app.tests.conftest import bootstrap_org, extract_from_email_log
 
 
 def _auth_header(token: str) -> dict:
@@ -211,7 +213,7 @@ async def test_reset_password_still_requires_mfa_when_enabled(client, caplog):
     assert verify_resp.status_code == 200
 
 
-async def test_admin_can_force_disable_another_users_mfa(client):
+async def test_admin_can_force_disable_another_users_mfa(client, caplog):
     tokens = await bootstrap_org(client)
     admin_headers = _auth_header(tokens["access_token"])
 
@@ -226,13 +228,15 @@ async def test_admin_can_force_disable_another_users_mfa(client):
         },
     )
     employee_id = create_resp.json()["id"]
-    user_resp = await client.post(
-        "/api/v1/users",
-        headers=admin_headers,
-        json={"email": "jane@acme-corp.com", "role": "employee", "employee_id": employee_id},
-    )
-    jane_id = user_resp.json()["user"]["id"]
-    temp_password = user_resp.json()["temporary_password"]
+    with caplog.at_level(logging.INFO, logger="app.email"):
+        user_resp = await client.post(
+            "/api/v1/users",
+            headers=admin_headers,
+            json={"email": "jane@acme-corp.com", "role": "employee", "employee_id": employee_id},
+        )
+    assert user_resp.status_code == 201, user_resp.text
+    jane_id = user_resp.json()["id"]
+    temp_password = extract_from_email_log(caplog.text, "Temporary password")
 
     login_resp = await client.post(
         "/api/v1/auth/login",

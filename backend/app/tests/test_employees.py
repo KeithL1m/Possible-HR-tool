@@ -1,10 +1,12 @@
+import logging
+
 from sqlalchemy import select
 
 from app.core.database import AsyncSessionLocal
 from app.core.security import hash_password
 from app.models.organization import Organization
 from app.models.user import User, UserRole
-from app.tests.conftest import bootstrap_org
+from app.tests.conftest import bootstrap_org, extract_from_email_log
 
 
 def _auth_header(token: str) -> dict:
@@ -121,7 +123,7 @@ async def test_employee_role_can_list_employees(client):
     assert list_resp.status_code == 200
 
 
-async def test_employee_can_view_own_employee_record(client):
+async def test_employee_can_view_own_employee_record(client, caplog):
     tokens = await bootstrap_org(client)
     headers = _auth_header(tokens["access_token"])
 
@@ -138,12 +140,14 @@ async def test_employee_can_view_own_employee_record(client):
     employee_id = create_resp.json()["id"]
 
     # Link this employee to a fresh login via the invite flow, then check /me as them.
-    user_resp = await client.post(
-        "/api/v1/users",
-        headers=headers,
-        json={"email": "jane@acme-corp.com", "role": "employee", "employee_id": employee_id},
-    )
-    temp_password = user_resp.json()["temporary_password"]
+    with caplog.at_level(logging.INFO, logger="app.email"):
+        user_resp = await client.post(
+            "/api/v1/users",
+            headers=headers,
+            json={"email": "jane@acme-corp.com", "role": "employee", "employee_id": employee_id},
+        )
+    assert user_resp.status_code == 201, user_resp.text
+    temp_password = extract_from_email_log(caplog.text, "Temporary password")
     login_resp = await client.post(
         "/api/v1/auth/login",
         json={"org_slug": "acme", "email": "jane@acme-corp.com", "password": temp_password},
@@ -233,7 +237,7 @@ async def test_viewing_personal_info_is_audit_logged(client):
     assert "employee.personal_info.viewed" in actions
 
 
-async def test_employee_can_view_and_update_own_personal_info(client):
+async def test_employee_can_view_and_update_own_personal_info(client, caplog):
     tokens = await bootstrap_org(client)
     headers = _auth_header(tokens["access_token"])
 
@@ -249,12 +253,14 @@ async def test_employee_can_view_and_update_own_personal_info(client):
     )
     employee_id = create_resp.json()["id"]
 
-    user_resp = await client.post(
-        "/api/v1/users",
-        headers=headers,
-        json={"email": "jane@acme-corp.com", "role": "employee", "employee_id": employee_id},
-    )
-    temp_password = user_resp.json()["temporary_password"]
+    with caplog.at_level(logging.INFO, logger="app.email"):
+        user_resp = await client.post(
+            "/api/v1/users",
+            headers=headers,
+            json={"email": "jane@acme-corp.com", "role": "employee", "employee_id": employee_id},
+        )
+    assert user_resp.status_code == 201, user_resp.text
+    temp_password = extract_from_email_log(caplog.text, "Temporary password")
     login_resp = await client.post(
         "/api/v1/auth/login",
         json={"org_slug": "acme", "email": "jane@acme-corp.com", "password": temp_password},

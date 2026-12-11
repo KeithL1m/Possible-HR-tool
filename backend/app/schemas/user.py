@@ -30,12 +30,3 @@ class UserRead(BaseModel):
     email_verified: bool
     mfa_enabled: bool
     created_at: datetime
-
-
-class UserCreateResponse(BaseModel):
-    user: UserRead
-    # Still returned directly for now, alongside the simulated email, since
-    # the "email" only logs to the server console rather than actually
-    # reaching anyone. Once a real provider is wired up, stop returning this
-    # and rely on email delivery as the one place the secret travels.
-    temporary_password: str
