@@ -5,6 +5,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.leave_request import LeaveRequest, LeaveRequestStatus
 from app.models.organization import Organization
 from app.models.time_entry import TimeEntry
 from app.schemas.attendance import TimesheetDay, TimesheetResponse
@@ -135,6 +136,38 @@ async def list_entries(
     return list(result.scalars().all())
 
 
+async def _count_approved_leave_weekdays(
+    db: AsyncSession, *, org_id: uuid.UUID, employee_id: uuid.UUID, week_start: date, week_end: date
+) -> int:
+    """How many Mon-Fri days in this week fall under an approved leave
+    request — used to scale down the overtime threshold for the week, since
+    a day off is a day the employee was never expected to work. Weekends
+    aren't counted even if a leave request happens to span one — they
+    weren't workdays to begin with, so leave on one doesn't reduce an
+    already-zero expectation."""
+    result = await db.execute(
+        select(LeaveRequest).where(
+            LeaveRequest.org_id == org_id,
+            LeaveRequest.employee_id == employee_id,
+            LeaveRequest.status == LeaveRequestStatus.APPROVED,
+            LeaveRequest.start_date <= week_end,
+            LeaveRequest.end_date >= week_start,
+        )
+    )
+    requests = list(result.scalars().all())
+    if not requests:
+        return 0
+
+    leave_weekdays = set()
+    for i in range(7):
+        day = week_start + timedelta(days=i)
+        if day.weekday() >= 5:  # Saturday/Sunday
+            continue
+        if any(req.start_date <= day <= req.end_date for req in requests):
+            leave_weekdays.add(day)
+    return len(leave_weekdays)
+
+
 async def compute_timesheet(
     db: AsyncSession, *, org_id: uuid.UUID, employee_id: uuid.UUID, week_start: date
 ) -> TimesheetResponse:
@@ -156,8 +189,19 @@ async def compute_timesheet(
     org_result = await db.execute(select(Organization).where(Organization.id == org_id))
     org = org_result.scalar_one()
 
-    regular_hours = min(total_hours, org.overtime_threshold_hours)
-    overtime_hours = max(0.0, total_hours - org.overtime_threshold_hours)
+    # Approved leave reduces the week's overtime threshold proportionally
+    # (1/5th of the weekly threshold per weekday on leave) — otherwise someone
+    # who takes a day off and then works long hours the rest of the week
+    # could be doing real overtime that never gets flagged, since the
+    # threshold would still assume every day was available to work.
+    leave_weekdays = await _count_approved_leave_weekdays(
+        db, org_id=org_id, employee_id=employee_id, week_start=week_start, week_end=week_end
+    )
+    daily_threshold = org.overtime_threshold_hours / 5
+    effective_threshold = max(0.0, org.overtime_threshold_hours - daily_threshold * leave_weekdays)
+
+    regular_hours = min(total_hours, effective_threshold)
+    overtime_hours = max(0.0, total_hours - effective_threshold)
 
     return TimesheetResponse(
         week_start=week_start,

@@ -4,6 +4,8 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 
 from app.core.database import AsyncSessionLocal
+from app.models.leave_request import LeaveRequest, LeaveRequestStatus
+from app.models.leave_type_config import LeaveTypeConfig
 from app.models.organization import Organization
 from app.models.time_entry import TimeEntry
 from app.models.user import User
@@ -109,6 +111,61 @@ async def test_timesheet_computes_regular_and_overtime_hours(client):
     assert body["total_hours"] == 8.0
     assert body["regular_hours"] == 5.0
     assert body["overtime_hours"] == 3.0
+
+
+async def test_approved_leave_reduces_weekly_overtime_threshold(client):
+    tokens = await bootstrap_org(client)
+    headers = _auth_header(tokens["access_token"])
+    employee_id = await _create_employee_for_admin(client, headers)
+
+    today = datetime.now(UTC).date()
+    monday = today - timedelta(days=today.weekday())
+    leave_day = monday  # a weekday, guaranteed by construction
+    work_day = monday + timedelta(days=1)
+
+    async with AsyncSessionLocal() as db:
+        org = (
+            await db.execute(select(Organization).where(Organization.slug == "acme"))
+        ).scalar_one()
+        org.overtime_threshold_hours = 10  # 2 hours/weekday at a 5-day week
+
+        vacation = (
+            await db.execute(
+                select(LeaveTypeConfig).where(
+                    LeaveTypeConfig.org_id == org.id, LeaveTypeConfig.name == "Vacation"
+                )
+            )
+        ).scalar_one()
+        db.add(
+            LeaveRequest(
+                org_id=org.id,
+                employee_id=uuid.UUID(employee_id),
+                leave_type_id=vacation.id,
+                start_date=leave_day,
+                end_date=leave_day,
+                reason="Approved day off",
+                status=LeaveRequestStatus.APPROVED,
+            )
+        )
+
+        shift_start = datetime.combine(work_day, datetime.min.time(), tzinfo=UTC)
+        db.add(
+            TimeEntry(
+                org_id=org.id,
+                employee_id=uuid.UUID(employee_id),
+                clock_in=shift_start,
+                clock_out=shift_start + timedelta(hours=9),
+            )
+        )
+        await db.commit()
+
+    resp = await client.get("/api/v1/attendance/me/timesheet", headers=headers)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    # threshold is 10 - (10/5 * 1 leave weekday) = 8, so 9 worked hours is 1h overtime
+    assert body["total_hours"] == 9.0
+    assert body["regular_hours"] == 8.0
+    assert body["overtime_hours"] == 1.0
 
 
 async def test_employee_role_cannot_view_others_entries(client):
