@@ -5,10 +5,17 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.employee import Employee
 from app.models.leave_request import LeaveRequest, LeaveRequestStatus
 from app.models.organization import Organization
+from app.models.overtime_request import OvertimeRequest, OvertimeRequestStatus
 from app.models.time_entry import TimeEntry
-from app.schemas.attendance import TimesheetDay, TimesheetResponse
+from app.schemas.attendance import OvertimeReconciliationRow, TimesheetDay, TimesheetResponse
+
+# Below this, a requested-vs-worked difference is treated as a match rather
+# than a mismatch worth flagging — otherwise float rounding noise (e.g.
+# 3.000001 vs 3.0) would show up as a false reconciliation gap.
+OVERTIME_RECONCILIATION_TOLERANCE_HOURS = 0.25
 
 # Duration-based, not calendar-day-based: a continuously open entry this long
 # is implausible as a real shift, regardless of timezone or whether it spans
@@ -211,3 +218,77 @@ async def compute_timesheet(
         overtime_hours=round(overtime_hours, 2),
         total_hours=round(total_hours, 2),
     )
+
+
+async def reconcile_overtime(
+    db: AsyncSession, *, org_id: uuid.UUID, week_start: date
+) -> list[OvertimeReconciliationRow]:
+    """Compares pre-approved overtime (OvertimeRequest.expected_hours) against
+    actually-worked overtime (compute_timesheet's overtime_hours) for the same
+    week, per employee. Purely informational — nothing here blocks or changes
+    any approval; a human decides what, if anything, a mismatch means.
+    Computed live on each call rather than stored, since it's cheap (one
+    query + one timesheet calc per employee with any activity that week) and
+    there's no sweep/scheduler reason to persist it.
+    """
+    week_end = week_start + timedelta(days=6)
+
+    requests_result = await db.execute(
+        select(OvertimeRequest).where(
+            OvertimeRequest.org_id == org_id,
+            OvertimeRequest.status == OvertimeRequestStatus.APPROVED,
+            OvertimeRequest.date >= week_start,
+            OvertimeRequest.date <= week_end,
+        )
+    )
+    requested_by_employee: dict[uuid.UUID, float] = {}
+    for req in requests_result.scalars().all():
+        requested_by_employee[req.employee_id] = (
+            requested_by_employee.get(req.employee_id, 0.0) + req.expected_hours
+        )
+
+    worked_by_employee: dict[uuid.UUID, float] = {}
+    entries_result = await db.execute(
+        select(TimeEntry.employee_id).where(
+            TimeEntry.org_id == org_id,
+            TimeEntry.clock_in >= datetime.combine(week_start, datetime.min.time(), tzinfo=UTC),
+            TimeEntry.clock_in
+            < datetime.combine(week_end + timedelta(days=1), datetime.min.time(), tzinfo=UTC),
+        )
+    )
+    worked_employee_ids = {row[0] for row in entries_result.all()}
+    for employee_id in worked_employee_ids:
+        timesheet = await compute_timesheet(
+            db, org_id=org_id, employee_id=employee_id, week_start=week_start
+        )
+        worked_by_employee[employee_id] = timesheet.overtime_hours
+
+    employee_ids = set(requested_by_employee) | set(worked_by_employee)
+    if not employee_ids:
+        return []
+
+    employees_result = await db.execute(
+        select(Employee).where(Employee.org_id == org_id, Employee.id.in_(employee_ids))
+    )
+    employees_by_id = {emp.id: emp for emp in employees_result.scalars().all()}
+
+    rows = []
+    for employee_id in employee_ids:
+        employee = employees_by_id.get(employee_id)
+        if employee is None:
+            continue
+        requested_hours = round(requested_by_employee.get(employee_id, 0.0), 2)
+        worked_hours = round(worked_by_employee.get(employee_id, 0.0), 2)
+        difference = round(worked_hours - requested_hours, 2)
+        rows.append(
+            OvertimeReconciliationRow(
+                employee_id=employee_id,
+                employee_name=f"{employee.first_name} {employee.last_name}",
+                requested_hours=requested_hours,
+                worked_hours=worked_hours,
+                difference=difference,
+                is_mismatch=abs(difference) > OVERTIME_RECONCILIATION_TOLERANCE_HOURS,
+            )
+        )
+    rows.sort(key=lambda r: abs(r.difference), reverse=True)
+    return rows

@@ -7,6 +7,7 @@ from app.core.database import AsyncSessionLocal
 from app.models.leave_request import LeaveRequest, LeaveRequestStatus
 from app.models.leave_type_config import LeaveTypeConfig
 from app.models.organization import Organization
+from app.models.overtime_request import OvertimeRequest, OvertimeRequestStatus
 from app.models.time_entry import TimeEntry
 from app.models.user import User
 from app.services import attendance_service
@@ -407,4 +408,118 @@ async def test_employee_role_cannot_view_active_entries(client):
     worker_headers = _auth_header(login_resp.json()["access_token"])
 
     resp = await client.get("/api/v1/attendance/active", headers=worker_headers)
+    assert resp.status_code == 403
+
+
+async def test_overtime_reconciliation_flags_mismatch(client):
+    tokens = await bootstrap_org(client)
+    headers = _auth_header(tokens["access_token"])
+    employee_id = await _create_employee_for_admin(client, headers)
+
+    today = datetime.now(UTC).date()
+    monday = today - timedelta(days=today.weekday())
+
+    async with AsyncSessionLocal() as db:
+        org = (
+            await db.execute(select(Organization).where(Organization.slug == "acme"))
+        ).scalar_one()
+        org.overtime_threshold_hours = 5
+
+        db.add(
+            OvertimeRequest(
+                org_id=org.id,
+                employee_id=uuid.UUID(employee_id),
+                date=monday,
+                expected_hours=3,
+                reason="Approved overtime",
+                status=OvertimeRequestStatus.APPROVED,
+            )
+        )
+        shift_start = datetime.combine(monday, datetime.min.time(), tzinfo=UTC)
+        db.add(
+            TimeEntry(
+                org_id=org.id,
+                employee_id=uuid.UUID(employee_id),
+                clock_in=shift_start,
+                clock_out=shift_start + timedelta(hours=10),  # 5h over the 5h threshold
+            )
+        )
+        await db.commit()
+
+    resp = await client.get(
+        "/api/v1/attendance/overtime-reconciliation",
+        headers=headers,
+        params={"week_start": monday.isoformat()},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert len(body) == 1
+    row = body[0]
+    assert row["requested_hours"] == 3.0
+    assert row["worked_hours"] == 5.0
+    assert row["difference"] == 2.0
+    assert row["is_mismatch"] is True
+
+
+async def test_overtime_reconciliation_not_flagged_when_matching(client):
+    tokens = await bootstrap_org(client)
+    headers = _auth_header(tokens["access_token"])
+    employee_id = await _create_employee_for_admin(client, headers)
+
+    today = datetime.now(UTC).date()
+    monday = today - timedelta(days=today.weekday())
+
+    async with AsyncSessionLocal() as db:
+        org = (
+            await db.execute(select(Organization).where(Organization.slug == "acme"))
+        ).scalar_one()
+        org.overtime_threshold_hours = 5
+
+        db.add(
+            OvertimeRequest(
+                org_id=org.id,
+                employee_id=uuid.UUID(employee_id),
+                date=monday,
+                expected_hours=3,
+                reason="Approved overtime",
+                status=OvertimeRequestStatus.APPROVED,
+            )
+        )
+        shift_start = datetime.combine(monday, datetime.min.time(), tzinfo=UTC)
+        db.add(
+            TimeEntry(
+                org_id=org.id,
+                employee_id=uuid.UUID(employee_id),
+                clock_in=shift_start,
+                clock_out=shift_start + timedelta(hours=8),  # exactly 3h over threshold
+            )
+        )
+        await db.commit()
+
+    resp = await client.get(
+        "/api/v1/attendance/overtime-reconciliation",
+        headers=headers,
+        params={"week_start": monday.isoformat()},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert len(body) == 1
+    assert body[0]["difference"] == 0.0
+    assert body[0]["is_mismatch"] is False
+
+
+async def test_non_admin_cannot_view_overtime_reconciliation(client):
+    await bootstrap_org(client)
+    await _create_employee_role_user("worker@acme-corp.com", "worker-password-123")
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "org_slug": "acme",
+            "email": "worker@acme-corp.com",
+            "password": "worker-password-123",
+        },
+    )
+    worker_headers = _auth_header(login_resp.json()["access_token"])
+
+    resp = await client.get("/api/v1/attendance/overtime-reconciliation", headers=worker_headers)
     assert resp.status_code == 403

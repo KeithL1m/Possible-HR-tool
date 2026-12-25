@@ -69,3 +69,23 @@ export async function triggerSweepNow(): Promise<SweepResult> {
   const { data } = await apiClient.post<SweepResult>('/attendance/sweep')
   return data
 }
+
+export interface OvertimeReconciliationRow {
+  employee_id: string
+  employee_name: string
+  requested_hours: number
+  worked_hours: number
+  difference: number
+  is_mismatch: boolean
+}
+
+// Org-wide — pre-approved overtime vs actually-worked overtime for a week. Manager/admin only.
+export async function getOvertimeReconciliation(
+  weekStart?: string,
+): Promise<OvertimeReconciliationRow[]> {
+  const { data } = await apiClient.get<OvertimeReconciliationRow[]>(
+    '/attendance/overtime-reconciliation',
+    { params: weekStart ? { week_start: weekStart } : undefined },
+  )
+  return data
+}

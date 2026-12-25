@@ -10,7 +10,12 @@ from app.core.deps import get_current_employee, get_current_org_id, require_role
 from app.models.employee import Employee
 from app.models.organization import Organization
 from app.models.user import User, UserRole
-from app.schemas.attendance import SweepResponse, TimeEntryRead, TimesheetResponse
+from app.schemas.attendance import (
+    OvertimeReconciliationRow,
+    SweepResponse,
+    TimeEntryRead,
+    TimesheetResponse,
+)
 from app.services import attendance_service
 
 router = APIRouter()
@@ -86,6 +91,18 @@ async def list_needs_review_entries(
     _manager: User = Depends(manager_or_admin),
 ) -> list[TimeEntryRead]:
     return await attendance_service.list_needs_review_entries(db, org_id=org_id)
+
+
+@router.get("/overtime-reconciliation", response_model=list[OvertimeReconciliationRow])
+async def overtime_reconciliation(
+    week_start: date | None = Query(default=None),
+    org_id: uuid.UUID = Depends(get_current_org_id),
+    db: AsyncSession = Depends(get_db),
+    _manager: User = Depends(manager_or_admin),
+) -> list[OvertimeReconciliationRow]:
+    return await attendance_service.reconcile_overtime(
+        db, org_id=org_id, week_start=week_start or _default_week_start()
+    )
 
 
 @router.post("/sweep", response_model=SweepResponse)

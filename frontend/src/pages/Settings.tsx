@@ -1,7 +1,7 @@
 import { useState, type CSSProperties, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Navigate } from 'react-router-dom'
-import { listNeedsReviewEntries, triggerSweepNow } from '../api/attendance'
+import { getOvertimeReconciliation, listNeedsReviewEntries, triggerSweepNow } from '../api/attendance'
 import { listEmployees } from '../api/employees'
 import {
   createLeaveType,
@@ -15,8 +15,10 @@ import { PageHeader } from '../components/PageHeader'
 import { useAuth } from '../context/useAuth'
 import { useNow } from '../hooks/useNow'
 import { formatRelativeTime } from '../lib/formatActivity'
+import { formatDate } from '../lib/formatDate'
 import { formatDurationBetween, formatEntryDate, formatTime } from '../lib/formatTime'
 import { getErrorMessage } from '../lib/getErrorMessage'
+import { addDays, mondayOf, todayDateString } from '../lib/weekUtils'
 
 const labelStyle: CSSProperties = { fontSize: 13, fontWeight: 600 }
 const inputStyle: CSSProperties = {
@@ -413,6 +415,105 @@ function AttendanceSweepStatus({ organization }: { organization: Organization })
   )
 }
 
+function OvertimeReconciliation() {
+  const [weekStart, setWeekStart] = useState(() => mondayOf(todayDateString()))
+  const isCurrentWeek = weekStart === mondayOf(todayDateString())
+
+  const reconciliationQuery = useQuery({
+    queryKey: ['attendance-overtime-reconciliation', weekStart],
+    queryFn: () => getOvertimeReconciliation(weekStart),
+  })
+  const rows = reconciliationQuery.data ?? []
+  const mismatchCount = rows.filter((r) => r.is_mismatch).length
+
+  return (
+    <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px' }}>
+      <h2 style={{ fontSize: 15 }}>Overtime Reconciliation</h2>
+      <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4, marginBottom: 18 }}>
+        Compares pre-approved overtime requests against hours actually worked for the week. Informational only — nothing here blocks or changes an approval.
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 18 }}>
+        <button
+          type="button"
+          aria-label="Previous week"
+          onClick={() => setWeekStart((prev) => addDays(prev, -7))}
+          style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 8, width: 36, height: 36, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--text-primary)' }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+        </button>
+        <input
+          type="date"
+          value={weekStart}
+          onChange={(e) => e.target.value && setWeekStart(mondayOf(e.target.value))}
+          style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px 12px', fontSize: 14, fontFamily: 'inherit', fontWeight: 600, color: 'var(--text-primary)', height: 36, boxSizing: 'border-box' }}
+        />
+        <button
+          type="button"
+          aria-label="Next week"
+          onClick={() => setWeekStart((prev) => addDays(prev, 7))}
+          style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 8, width: 36, height: 36, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--text-primary)' }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M9 18l6-6-6-6" />
+          </svg>
+        </button>
+        {!isCurrentWeek && (
+          <button type="button" className="ghost-btn" style={{ height: 36, fontSize: 13, padding: '0 14px' }} onClick={() => setWeekStart(mondayOf(todayDateString()))}>
+            Jump to this week
+          </button>
+        )}
+        <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+          {isCurrentWeek ? 'This week' : `Week of ${formatDate(weekStart)}`}
+        </span>
+      </div>
+
+      {reconciliationQuery.isLoading && <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Loading…</div>}
+      {reconciliationQuery.isError && <div className="badge warn">Could not load overtime reconciliation.</div>}
+
+      {rows.length > 0 && (
+        <table>
+          <thead>
+            <tr>
+              <th>Employee</th>
+              <th>Requested</th>
+              <th>Worked</th>
+              <th>Difference</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.employee_id}>
+                <td style={{ fontWeight: 600 }}>{row.employee_name}</td>
+                <td style={{ color: 'var(--text-secondary)' }}>{row.requested_hours}h</td>
+                <td style={{ color: 'var(--text-secondary)' }}>{row.worked_hours}h</td>
+                <td>
+                  <span className={`badge ${row.is_mismatch ? 'warn' : 'success'}`}>
+                    {row.difference > 0 ? '+' : ''}
+                    {row.difference}h
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {reconciliationQuery.isSuccess && rows.length === 0 && (
+        <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+          No approved overtime requests or worked overtime this week.
+        </div>
+      )}
+      {mismatchCount > 0 && (
+        <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 12 }}>
+          {mismatchCount} {mismatchCount === 1 ? 'employee' : 'employees'} with a mismatch worth a look.
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function Settings() {
   const { role } = useAuth()
   const orgQuery = useQuery({ queryKey: ['organization'], queryFn: getMyOrganization })
@@ -432,6 +533,7 @@ export default function Settings() {
             <OrganizationSettingsForm organization={orgQuery.data} />
             <LeaveTypesManager />
             <AttendanceSweepStatus organization={orgQuery.data} />
+            <OvertimeReconciliation />
           </>
         )}
       </main>

@@ -31,3 +31,12 @@ class TimesheetResponse(BaseModel):
 class SweepResponse(BaseModel):
     flagged_count: int
     last_swept_at: datetime
+
+
+class OvertimeReconciliationRow(BaseModel):
+    employee_id: uuid.UUID
+    employee_name: str
+    requested_hours: float
+    worked_hours: float
+    difference: float
+    is_mismatch: bool
