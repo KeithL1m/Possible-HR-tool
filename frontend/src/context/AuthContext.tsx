@@ -1,96 +1,105 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
   changePassword as changePasswordRequest,
+  getMe,
   login as loginRequest,
+  logout as logoutRequest,
   resetPassword as resetPasswordRequest,
   verifyEmail as verifyEmailRequest,
   verifyMfaLogin as verifyMfaLoginRequest,
+  type CurrentUser,
   type LoginResponse,
 } from '../api/auth'
-import { clearTokens, getAccessToken, setTokens } from '../api/tokenStorage'
 import { AuthContext, type AuthStepResult } from './authContextInstance'
 
-interface JwtClaims {
-  sub: string
-  org_id: string
-  role: string
-  must_change_password: boolean
-  email_verified: boolean
-}
-
-// Decodes the JWT payload client-side purely to read claims for UI purposes
-// (role, ids) — this is NOT a security check. The backend independently
-// verifies the signature on every request; the frontend just trusts whatever
-// token it was given and lets the API reject it if it's invalid or expired.
-function decodeJwt(token: string): JwtClaims | null {
-  try {
-    const payload = token.split('.')[1]
-    const decoded = atob(payload.replace(/-/g, '+').replace(/_/g, '/'))
-    return JSON.parse(decoded) as JwtClaims
-  } catch {
-    return null
-  }
-}
-
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [claims, setClaims] = useState<JwtClaims | null>(() => {
-    const token = getAccessToken()
-    return token ? decodeJwt(token) : null
-  })
+  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null)
+  // Resolved once on mount via GET /auth/me — there's no synchronous way to
+  // know the session state up front anymore now that the token lives in an
+  // httpOnly cookie instead of a localStorage JWT this context used to
+  // decode directly.
+  const [isLoading, setIsLoading] = useState(true)
+
+  useEffect(() => {
+    let cancelled = false
+    getMe()
+      .then((user) => {
+        if (!cancelled) setCurrentUser(user)
+      })
+      .catch(() => {
+        if (!cancelled) setCurrentUser(null)
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  async function refreshCurrentUser(): Promise<void> {
+    setCurrentUser(await getMe())
+  }
 
   function applyLoginResponse(resp: LoginResponse): AuthStepResult {
     if (resp.mfa_required) {
       return { mfaRequired: true, mfaChallengeToken: resp.mfa_challenge_token as string }
     }
-    setTokens(resp.access_token as string, resp.refresh_token as string)
-    setClaims(decodeJwt(resp.access_token as string))
     return { mfaRequired: false }
   }
 
   async function login(orgSlug: string, email: string, password: string) {
     const resp = await loginRequest(orgSlug, email, password)
+    if (!resp.mfa_required) {
+      await refreshCurrentUser()
+    }
     return applyLoginResponse(resp)
   }
 
   async function completeMfaLogin(mfaChallengeToken: string, code: string, rememberDevice: boolean) {
     const tokens = await verifyMfaLoginRequest(mfaChallengeToken, code, rememberDevice)
-    setTokens(tokens.access_token, tokens.refresh_token)
-    setClaims(decodeJwt(tokens.access_token))
+    await refreshCurrentUser()
     return tokens.device_trust_token
   }
 
-  function logout() {
-    clearTokens()
-    setClaims(null)
+  async function logout() {
+    try {
+      await logoutRequest()
+    } catch {
+      // best-effort — the redirect below matters more than this succeeding
+    }
+    setCurrentUser(null)
     window.location.href = '/login'
   }
 
   async function changePassword(currentPassword: string, newPassword: string) {
-    const tokens = await changePasswordRequest(currentPassword, newPassword)
-    setTokens(tokens.access_token, tokens.refresh_token)
-    setClaims(decodeJwt(tokens.access_token))
+    await changePasswordRequest(currentPassword, newPassword)
+    await refreshCurrentUser()
   }
 
   async function verifyEmail(token: string) {
-    const tokens = await verifyEmailRequest(token)
-    setTokens(tokens.access_token, tokens.refresh_token)
-    setClaims(decodeJwt(tokens.access_token))
+    await verifyEmailRequest(token)
+    await refreshCurrentUser()
   }
 
   async function resetPassword(token: string, newPassword: string) {
     const resp = await resetPasswordRequest(token, newPassword)
+    if (!resp.mfa_required) {
+      await refreshCurrentUser()
+    }
     return applyLoginResponse(resp)
   }
 
   return (
     <AuthContext.Provider
       value={{
-        isAuthenticated: claims !== null,
-        userId: claims?.sub ?? null,
-        orgId: claims?.org_id ?? null,
-        role: claims?.role ?? null,
-        mustChangePassword: claims?.must_change_password ?? false,
-        emailVerified: claims?.email_verified ?? false,
+        isAuthenticated: currentUser !== null,
+        isLoading,
+        userId: currentUser?.user_id ?? null,
+        orgId: currentUser?.org_id ?? null,
+        role: currentUser?.role ?? null,
+        mustChangePassword: currentUser?.must_change_password ?? false,
+        emailVerified: currentUser?.email_verified ?? false,
         login,
         completeMfaLogin,
         logout,

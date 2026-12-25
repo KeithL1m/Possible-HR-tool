@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Callable
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,18 +11,37 @@ from app.core.security import TokenType, decode_token
 from app.models.employee import Employee
 from app.models.user import User, UserRole
 
-bearer_scheme = HTTPBearer()
+# auto_error=False so a missing header doesn't 401 by itself — the cookie
+# (checked first, below) is tried before falling back to this.
+bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def _unauthorized(detail: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
 
 
-async def get_current_claims(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-) -> dict:
+def _extract_access_token(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> str:
+    """Accepts the access token from either the httpOnly cookie (new, set
+    since the httpOnly-cookies migration's Phase 1) or the Authorization
+    header (legacy — still what the current frontend and test suite send
+    while Phase 4 of that migration hasn't landed yet), whichever is
+    present. Both paths hit the identical signature/expiry check right
+    after this, so accepting either doesn't weaken anything; it's just two
+    places the same bearer token can arrive from during the transition."""
+    cookie_token = request.cookies.get("access_token")
+    if cookie_token:
+        return cookie_token
+    if credentials is not None:
+        return credentials.credentials
+    raise _unauthorized("Not authenticated")
+
+
+async def get_current_claims(token: str = Depends(_extract_access_token)) -> dict:
     try:
-        claims = decode_token(credentials.credentials)
+        claims = decode_token(token)
     except ValueError as exc:
         raise _unauthorized("Invalid or expired token") from exc
 

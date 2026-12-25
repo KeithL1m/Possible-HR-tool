@@ -97,3 +97,25 @@ export async function resendVerification(): Promise<void> {
 export async function logoutEverywhere(): Promise<void> {
   await apiClient.post('/auth/logout-everywhere')
 }
+
+// What AuthContext used to get by decoding the access token JWT client-side
+// — now a real endpoint, since an httpOnly cookie can't be read by JS.
+export interface CurrentUser {
+  user_id: string
+  org_id: string
+  role: string
+  must_change_password: boolean
+  email_verified: boolean
+}
+
+export async function getMe(): Promise<CurrentUser> {
+  const { data } = await apiClient.get<CurrentUser>('/auth/me')
+  return data
+}
+
+// Clears the httpOnly auth cookies server-side — JS can't clear them
+// directly. Ordinary (single-device) logout; see logoutEverywhere above for
+// the "all devices" version.
+export async function logout(): Promise<void> {
+  await apiClient.post('/auth/logout')
+}

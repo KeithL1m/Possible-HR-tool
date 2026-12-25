@@ -1,3 +1,5 @@
+import uuid
+
 from pydantic import BaseModel, EmailStr, Field
 
 # Length-only policy (no required character classes) — current NIST SP
@@ -28,7 +30,9 @@ class LoginRequest(BaseModel):
 
 
 class RefreshRequest(BaseModel):
-    refresh_token: str
+    # Optional because a cookie-based client has nothing to put here — the
+    # refresh token arrives via the httpOnly cookie instead (see the endpoint).
+    refresh_token: str | None = None
 
 
 class VerifyPasswordRequest(BaseModel):
@@ -62,6 +66,18 @@ class TokenResponse(BaseModel):
     # on the MFA verify call that produced these tokens) — the client should
     # store it and send it back as device_trust_token on future logins.
     device_trust_token: str | None = None
+
+
+class CurrentUserResponse(BaseModel):
+    """What the frontend used to get by decoding the access token JWT
+    client-side — now a real endpoint instead, since an httpOnly cookie
+    can't be read by JS at all (that's the point of httpOnly)."""
+
+    user_id: uuid.UUID
+    org_id: uuid.UUID
+    role: str
+    must_change_password: bool
+    email_verified: bool
 
 
 class LoginResponse(BaseModel):

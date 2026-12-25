@@ -9,6 +9,10 @@ export type AuthStepResult =
 
 export interface AuthContextValue {
   isAuthenticated: boolean
+  // True only during the initial GET /auth/me check on app load — the
+  // httpOnly cookie can't be read synchronously the way the old localStorage
+  // JWT decode could, so isAuthenticated isn't known until this resolves.
+  isLoading: boolean
   userId: string | null
   orgId: string | null
   role: string | null

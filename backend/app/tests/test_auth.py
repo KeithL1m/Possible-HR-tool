@@ -70,6 +70,148 @@ async def test_refresh_rejects_access_token_used_as_refresh_token(client):
     assert resp.status_code == 401
 
 
+async def test_login_sets_httponly_auth_cookies(client):
+    await bootstrap_org(client)
+    resp = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "org_slug": "acme",
+            "email": "admin@acme-corp.com",
+            "password": "correct-horse-battery-staple",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    set_cookie_headers = resp.headers.get_list("set-cookie")
+    access_cookie = next(h for h in set_cookie_headers if h.startswith("access_token="))
+    refresh_cookie = next(h for h in set_cookie_headers if h.startswith("refresh_token="))
+    assert "HttpOnly" in access_cookie
+    assert "Path=/;" in access_cookie
+    assert "HttpOnly" in refresh_cookie
+    assert "Path=/api/v1/auth/refresh" in refresh_cookie
+
+
+async def test_authenticated_request_accepts_cookie_without_header(client):
+    tokens = await bootstrap_org(client)
+    resp = await client.get(
+        "/api/v1/organizations/me", cookies={"access_token": tokens["access_token"]}
+    )
+    assert resp.status_code == 200, resp.text
+
+
+async def test_cookie_token_takes_priority_over_header_when_both_present(client):
+    tokens = await bootstrap_org(client)
+    # A garbage Authorization header should be ignored since a valid cookie is present.
+    resp = await client.get(
+        "/api/v1/organizations/me",
+        cookies={"access_token": tokens["access_token"]},
+        headers={"Authorization": "Bearer garbage"},
+    )
+    assert resp.status_code == 200, resp.text
+
+
+async def test_request_rejected_without_cookie_or_header(client):
+    await bootstrap_org(client)
+    resp = await client.get("/api/v1/organizations/me")
+    assert resp.status_code == 401
+
+
+async def test_refresh_accepts_token_from_cookie_without_body(client):
+    tokens = await bootstrap_org(client)
+    resp = await client.post(
+        "/api/v1/auth/refresh", cookies={"refresh_token": tokens["refresh_token"]}
+    )
+    assert resp.status_code == 200, resp.text
+    assert "access_token" in resp.json()
+
+
+async def test_refresh_rejects_when_neither_cookie_nor_body_token_present(client):
+    await bootstrap_org(client)
+    resp = await client.post("/api/v1/auth/refresh")
+    assert resp.status_code == 401
+
+
+async def test_csrf_blocks_cookie_authenticated_mutation_without_header(client):
+    tokens = await bootstrap_org(client)
+    resp = await client.post(
+        "/api/v1/auth/logout-everywhere",
+        cookies={"access_token": tokens["access_token"], "csrf_token": "some-csrf-value"},
+    )
+    assert resp.status_code == 403
+    assert "CSRF" in resp.json()["detail"]
+
+
+async def test_csrf_blocks_cookie_authenticated_mutation_with_mismatched_token(client):
+    tokens = await bootstrap_org(client)
+    resp = await client.post(
+        "/api/v1/auth/logout-everywhere",
+        cookies={"access_token": tokens["access_token"], "csrf_token": "cookie-value"},
+        headers={"x-csrf-token": "a-different-value"},
+    )
+    assert resp.status_code == 403
+
+
+async def test_csrf_allows_cookie_authenticated_mutation_with_matching_token(client):
+    tokens = await bootstrap_org(client)
+    resp = await client.post(
+        "/api/v1/auth/logout-everywhere",
+        cookies={"access_token": tokens["access_token"], "csrf_token": "matching-value"},
+        headers={"x-csrf-token": "matching-value"},
+    )
+    assert resp.status_code == 204
+
+
+async def test_csrf_not_enforced_for_header_only_auth(client):
+    tokens = await bootstrap_org(client)
+    resp = await client.post(
+        "/api/v1/auth/logout-everywhere",
+        headers={"Authorization": f"Bearer {tokens['access_token']}"},
+    )
+    assert resp.status_code == 204
+
+
+async def test_csrf_not_enforced_on_safe_methods(client):
+    tokens = await bootstrap_org(client)
+    resp = await client.get(
+        "/api/v1/organizations/me", cookies={"access_token": tokens["access_token"]}
+    )
+    assert resp.status_code == 200
+
+
+async def test_me_returns_current_user_claims(client):
+    tokens = await bootstrap_org(client)
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    resp = await client.get("/api/v1/auth/me", headers=headers)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["role"] == "admin"
+    assert body["must_change_password"] is False
+    assert body["email_verified"] is False
+    assert "user_id" in body
+    assert "org_id" in body
+
+
+async def test_me_works_via_cookie_too(client):
+    tokens = await bootstrap_org(client)
+    resp = await client.get(
+        "/api/v1/auth/me", cookies={"access_token": tokens["access_token"]}
+    )
+    assert resp.status_code == 200, resp.text
+
+
+async def test_me_requires_authentication(client):
+    resp = await client.get("/api/v1/auth/me")
+    assert resp.status_code == 401
+
+
+async def test_csrf_exempt_on_refresh(client):
+    tokens = await bootstrap_org(client)
+    resp = await client.post(
+        "/api/v1/auth/refresh",
+        cookies={"access_token": tokens["access_token"], "refresh_token": tokens["refresh_token"]},
+    )
+    assert resp.status_code == 200, resp.text
+
+
 async def test_verify_password_accepts_correct_password(client):
     tokens = await bootstrap_org(client)
     headers = {"Authorization": f"Bearer {tokens['access_token']}"}

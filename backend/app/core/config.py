@@ -51,6 +51,14 @@ class Settings(BaseSettings):
     # clickable from a console log or the Dev Mailbox.
     frontend_base_url: str = "http://localhost:5173"
 
+    # httpOnly auth cookies, issued alongside the existing JSON-body tokens
+    # during the migration (see feedback/deferred_scope_auth_security memory)
+    # — not read by the backend yet. Secure works over plain http://localhost
+    # in Chrome/Firefox (treated as a secure context), so this can stay True
+    # even in local dev without needing TLS; only Safari would reject it.
+    cookie_secure: bool = True
+    cookie_samesite: str = "lax"
+
     @property
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
